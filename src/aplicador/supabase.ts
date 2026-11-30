@@ -12,7 +12,13 @@ export const supabase = createClient(
   { auth: { storageKey: 'behave-aplicador-auth' } }
 );
 
-export type Papel = 'admin' | 'aplicador' | 'medico';
+export type Papel =
+  | 'admin'
+  | 'administrador'
+  | 'supervisor'
+  | 'coordenador'
+  | 'aplicador'
+  | 'medico';
 
 export interface Perfil {
   id: string;
