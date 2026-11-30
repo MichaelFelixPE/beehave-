@@ -19,7 +19,7 @@ const supabase = createClient(
   { auth: { storageKey: 'behave-aplicador-auth' } }
 );
 
-type Papel = 'admin' | 'aplicador' | 'medico';
+type Papel = 'admin' | 'aplicador' | 'supervisor' | 'coordenador' | 'psicologo';
 
 interface Perfil {
   id: string;
@@ -573,7 +573,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
 type Aba = 'atendimentos' | 'locais' | 'aplicadores' | 'criancas' | 'atribuicoes';
 
 function AdminPanel({ perfil }: { perfil: Perfil }) {
-  const leitura = perfil.papel === 'medico';
+  const leitura = perfil.papel !== 'admin' && perfil.papel !== 'aplicador';
   const [pend, setPend] = useState(0);
   const contarPendentes = useCallback(async () => {
     if (perfil.papel !== 'admin') return;
@@ -1009,7 +1009,7 @@ function AbaAplicadores({ meuId }: { meuId: string }) {
             <input id="v-email" type="email" required className={inputCls} value={email} onChange={(e) => setEmail(e.target.value)} /></div>
           <div><label className={labelCls} htmlFor="v-papel">Papel</label>
             <select id="v-papel" className={inputCls} value={papel} onChange={(e) => setPapel(e.target.value as Papel)}>
-              <option value="aplicador">Aplicador</option><option value="medico">Supervisor</option><option value="admin">Administrador</option>
+              <option value="aplicador">Aplicador</option><option value="supervisor">Supervisor</option><option value="coordenador">Coordenador</option><option value="psicologo">Psicólogo</option><option value="admin">Administrador</option>
             </select></div>
         </div>
         <button type="submit" className={btnCls}>Liberar acesso</button>
@@ -1027,7 +1027,7 @@ function AbaAplicadores({ meuId }: { meuId: string }) {
             <div className="flex items-center gap-3">
               <select aria-label={`Papel de ${u.nome}`} className={inputCls + ' !w-auto'} value={u.papel} disabled={u.id === meuId}
                 onChange={(e) => atualizar(u.id, { papel: e.target.value as Papel })}>
-                <option value="aplicador">Aplicador</option><option value="medico">Supervisor</option><option value="admin">Administrador</option>
+                <option value="aplicador">Aplicador</option><option value="supervisor">Supervisor</option><option value="coordenador">Coordenador</option><option value="psicologo">Psicólogo</option><option value="admin">Administrador</option>
               </select>
               <label className="flex items-center gap-1 text-sm text-gray-700">
                 <input type="checkbox" checked={u.ativo} disabled={u.id === meuId} onChange={(e) => atualizar(u.id, { ativo: e.target.checked })} /> Ativo
@@ -1063,7 +1063,7 @@ function AbaCriancas() {
     const [c, l, m] = await Promise.all([
       supabase.from('aplicador_criancas').select('id, nome, medico_id').order('nome'),
       supabase.from('aplicador_locais').select('*').order('descricao'),
-      supabase.from('aplicador_usuarios').select('id, nome').eq('papel', 'medico').order('nome'),
+      supabase.from('aplicador_usuarios').select('id, nome').in('papel', ['supervisor','coordenador','psicologo']).order('nome'),
     ]);
     setCriancas((c.data ?? []) as Crianca[]);
     setLocais((l.data ?? []) as LocalLinha[]);
@@ -1263,7 +1263,7 @@ function AbaAtribuicoes() {
 }
 
 // ===== AplicadorApp =====
-const NOME_PAPEL = { admin: 'Administrador', aplicador: 'Aplicador', medico: 'Supervisor' } as const;
+const NOME_PAPEL = { admin: 'Administrador', aplicador: 'Aplicador', supervisor: 'Supervisor', coordenador: 'Coordenador', psicologo: 'Psicólogo' } as const;
 
 export default function AplicadorApp() {
   const [session, setSession] = useState<Session | null>(null);

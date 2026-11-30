@@ -14,12 +14,10 @@ export const supabase = createClient(
 
 export type Papel =
   | 'admin'
-  | 'administrador'
+  | 'aplicador'
   | 'supervisor'
   | 'coordenador'
-  | 'psicologo'
-  | 'aplicador'
-  | 'medico';
+  | 'psicologo';
 
 export interface Perfil {
   id: string;
