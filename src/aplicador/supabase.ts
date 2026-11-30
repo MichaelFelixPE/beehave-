@@ -17,6 +17,7 @@ export type Papel =
   | 'administrador'
   | 'supervisor'
   | 'coordenador'
+  | 'psicologo'
   | 'aplicador'
   | 'medico';
 
