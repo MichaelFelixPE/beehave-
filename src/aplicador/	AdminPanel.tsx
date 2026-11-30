@@ -6,17 +6,24 @@ import { btnCls, btnSecCls, cardCls, fmtDataHora, inputCls, labelCls, obterPosic
 
 type Aba = 'atendimentos' | 'aplicadores' | 'criancas' | 'atribuicoes';
 
-export type CargoPapel = 'aplicador' | 'coordenador' | 'supervisor' | 'administrador';
+export type CargoPapel = 'aplicador' | 'psicologo' | 'coordenador' | 'supervisor' | 'administrador';
 
 export const CARGOS_DISPONIVEIS: { valor: CargoPapel; rotulo: string; nivel: number }[] = [
   { valor: 'aplicador', rotulo: 'Aplicador', nivel: 1 },
-  { valor: 'coordenador', rotulo: 'Coordenador', nivel: 2 },
-  { valor: 'supervisor', rotulo: 'Supervisor', nivel: 3 },
-  { valor: 'administrador', rotulo: 'Administrador', nivel: 4 },
+  { valor: 'psicologo', rotulo: 'Psicólogo', nivel: 2 },
+  { valor: 'coordenador', rotulo: 'Coordenador', nivel: 3 },
+  { valor: 'supervisor', rotulo: 'Supervisor', nivel: 4 },
+  { valor: 'administrador', rotulo: 'Administrador', nivel: 5 },
 ];
 
 export function normalizarPapel(papel?: string | null): CargoPapel {
-  if (papel === 'aplicador' || papel === 'coordenador' || papel === 'supervisor' || papel === 'administrador') {
+  if (
+    papel === 'aplicador' ||
+    papel === 'psicologo' ||
+    papel === 'coordenador' ||
+    papel === 'supervisor' ||
+    papel === 'administrador'
+  ) {
     return papel;
   }
   if (papel === 'admin') return 'administrador';
@@ -823,101 +830,4 @@ interface Atr {
   aplicador_id: string;
   crianca_id: number;
   aplicador_usuarios: { nome: string } | null;
-  aplicador_criancas: { nome: string } | null;
-}
-
-function AbaAtribuicoes() {
-  const [lista, setLista] = useState<Atr[]>([]);
-  const [aplicadores, setAplicadores] = useState<Opcao[]>([]);
-  const [criancas, setCriancas] = useState<Opcao[]>([]);
-  const [ap, setAp] = useState('');
-  const [cr, setCr] = useState('');
-  const [msg, setMsg] = useState('');
-
-  const carregar = useCallback(async () => {
-    const [a, u, c] = await Promise.all([
-      supabase
-        .from('aplicador_atribuicoes')
-        .select('aplicador_id, crianca_id, aplicador_usuarios(nome), aplicador_criancas(nome)'),
-      supabase.from('aplicador_usuarios').select('id, nome').eq('papel', 'aplicador').eq('ativo', true).order('nome'),
-      supabase.from('aplicador_criancas').select('id, nome').order('nome'),
-    ]);
-    setLista((a.data ?? []) as unknown as Atr[]);
-    setAplicadores((u.data ?? []) as Opcao[]);
-    setCriancas((c.data ?? []) as Opcao[]);
-  }, []);
-
-  useEffect(() => {
-    carregar();
-  }, [carregar]);
-
-  async function adicionar(e: FormEvent) {
-    e.preventDefault();
-    const { error } = await supabase
-      .from('aplicador_atribuicoes')
-      .insert({ aplicador_id: ap, crianca_id: Number(cr) });
-    setMsg(error ? 'Essa atribuição já existe ou não pôde ser criada.' : 'Atribuição criada.');
-    if (!error) carregar();
-  }
-
-  async function remover(a: Atr) {
-    await supabase
-      .from('aplicador_atribuicoes')
-      .delete()
-      .eq('aplicador_id', a.aplicador_id)
-      .eq('crianca_id', a.crianca_id);
-    carregar();
-  }
-
-  return (
-    <div className="space-y-4">
-      <form onSubmit={adicionar} className={`${cardCls} space-y-3`}>
-        <h2 className="text-lg font-bold text-gray-900">Atribuir aplicador a uma Aprendente</h2>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label className={labelCls} htmlFor="a-ap">Aplicador</label>
-            <select id="a-ap" required className={inputCls} value={ap} onChange={(e) => setAp(e.target.value)}>
-              <option value="">Selecione</option>
-              {aplicadores.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.nome}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="a-cr">Aprendente</label>
-            <select id="a-cr" required className={inputCls} value={cr} onChange={(e) => setCr(e.target.value)}>
-              <option value="">Selecione</option>
-              {criancas.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.nome}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <button type="submit" className={btnCls}>Atribuir</button>
-        {msg && <p role="status" className="text-sm text-amber-900">{msg}</p>}
-      </form>
-
-      <div className={cardCls}>
-        <h2 className="mb-2 text-lg font-bold text-gray-900">Atribuições atuais</h2>
-        {lista.length === 0 && <p className="text-sm text-gray-500">Nenhuma atribuição.</p>}
-        {lista.map((a) => (
-          <div
-            key={a.aplicador_id + '-' + a.crianca_id}
-            className="flex items-center justify-between border-t border-gray-100 py-2 first:border-0"
-          >
-            <span className="text-sm text-gray-800">
-              {a.aplicador_usuarios?.nome} → {a.aplicador_criancas?.nome}
-            </span>
-            <button className="text-sm text-red-600 underline" onClick={() => remover(a)}>
-              Remover
-            </button>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
+  aplicador_criancas:
