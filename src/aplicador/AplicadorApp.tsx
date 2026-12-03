@@ -1342,7 +1342,7 @@ export default function AplicadorApp() {
           </div>
           <button className={btnSecCls} onClick={() => supabase.auth.signOut()}>Sair</button>
         </header>
-        {perfil.papel === 'aplicador' ? <CheckinPanel perfil={perfil} /> : <AdminPanel perfil={perfil} />}
+        {perfil.papel === 'admin' ? <AdminPanel perfil={perfil} /> : <CheckinPanel perfil={perfil} />}
       </>
     );
   }
