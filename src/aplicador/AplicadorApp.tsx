@@ -1235,11 +1235,15 @@ function AbaAtribuicoes() {
   const carregar = useCallback(async () => {
     const [a, u, c] = await Promise.all([
       supabase.from('aplicador_atribuicoes').select('aplicador_id, crianca_id, aplicador_usuarios(nome), aplicador_criancas(nome)'),
-      supabase.from('aplicador_usuarios').select('id, nome').eq('papel', 'aplicador').eq('ativo', true).order('nome'),
+      supabase.from('aplicador_usuarios').select('id, nome, papel')
+        .in('papel', ['aplicador', 'supervisor', 'coordenador', 'psicologo'])
+        .eq('ativo', true).order('nome'),
       supabase.from('aplicador_criancas').select('id, nome').order('nome'),
     ]);
     setLista((a.data ?? []) as unknown as Atr[]);
-    setAplicadores((u.data ?? []) as Opcao[]);
+    // Mostra o papel ao lado do nome, ex.: "Maria (Psicólogo)"
+    setAplicadores(((u.data ?? []) as { id: string; nome: string; papel: Papel }[])
+      .map((x) => ({ id: x.id, nome: `${x.nome} (${NOME_PAPEL[x.papel]})` })));
     setCriancas((c.data ?? []) as Opcao[]);
   }, []);
   useEffect(() => { carregar(); }, [carregar]);
@@ -1259,9 +1263,9 @@ function AbaAtribuicoes() {
   return (
     <div className="space-y-4">
       <form onSubmit={adicionar} className={`${cardCls} space-y-3`}>
-        <h2 className="text-lg font-bold text-gray-900">Atribuir aplicador a uma Aprendente</h2>
+        <h2 className="text-lg font-bold text-gray-900">Atribuir profissional a uma Aprendente</h2>
         <div className="grid gap-3 sm:grid-cols-2">
-          <div><label className={labelCls} htmlFor="a-ap">Aplicador</label>
+          <div><label className={labelCls} htmlFor="a-ap">Profissional</label>
             <select id="a-ap" required className={inputCls} value={ap} onChange={(e) => setAp(e.target.value)}>
               <option value="">Selecione</option>
               {aplicadores.map((o) => <option key={o.id} value={o.id}>{o.nome}</option>)}
