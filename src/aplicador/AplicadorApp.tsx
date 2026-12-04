@@ -102,7 +102,7 @@ interface LogoAbelhaProps {
 }
 
 // Para trocar a imagem, altere só o caminho abaixo.
-// O arquivo precisa estar na pasta "public" do projeto.
+// Este é o ícone pequeno que aparece no topo depois do login.
 const CAMINHO_LOGO = 'https://i.imgur.com/KukZ26T.jpg';
 
 function LogoAbelha({ size = 24, className = '' }: LogoAbelhaProps) {
@@ -193,8 +193,9 @@ function Camera({ titulo, onCapturar, onCancelar }: Props) {
 }
 
 // ===== AplicadorLogin.tsx =====
-// Imagens da marca: coloque os dois arquivos na pasta "public" do projeto.
-const LOGO_COMPLETO = '/beehave-logo.png'; // abelha + "beehave" + "Soluções Comportamentais"
+// Logo completa da tela de login (abelha + "beehave" + "Soluções Comportamentais").
+// Para trocar a imagem, altere só o link abaixo.
+const LOGO_COMPLETO = 'https://i.imgur.com/cA7pL4y.jpg';
 const AMARELO_MARCA = '#FEE42D';
 
 function AplicadorLogin() {
@@ -239,7 +240,7 @@ function AplicadorLogin() {
           <img
             src={LOGO_COMPLETO}
             alt="Beehave – Soluções Comportamentais"
-            className="relative w-full max-w-[220px] md:max-w-[340px]"
+            className="relative w-full max-w-[220px] mix-blend-multiply md:max-w-[340px]"
           />
         </div>
 
