@@ -205,18 +205,8 @@ function AplicadorLogin() {
   }
 
   return (
-    <div className={`${cardCls} mx-auto max-w-sm`}>
-      {/* Botão para voltar à página principal */}
-      <div className="mb-4">
-        <a
-          href="/"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-gray-500 transition-colors hover:text-gray-900"
-        >
-          <span aria-hidden="true">&larr;</span>
-          Voltar para a página principal
-        </a>
-      </div>
-
+    <div className="mx-auto max-w-sm">
+    <div className={cardCls}>
       <div className="mb-4 flex items-center gap-3">
         <LogoAbelha size={40} />
         <div>
@@ -243,6 +233,17 @@ function AplicadorLogin() {
           Esqueceu a senha? Peça ao administrador da Beehave para redefinir.
         </p>
       </form>
+    </div>
+
+      {/* Link para voltar à página principal, fora do card */}
+      <p className="mt-4 text-center">
+        <a
+          href="/"
+          className="text-sm text-gray-500 underline-offset-4 transition-colors hover:text-amber-700 hover:underline"
+        >
+          &larr; Voltar ao site
+        </a>
+      </p>
     </div>
   );
 }
