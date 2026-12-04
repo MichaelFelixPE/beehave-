@@ -193,9 +193,14 @@ function Camera({ titulo, onCapturar, onCancelar }: Props) {
 }
 
 // ===== AplicadorLogin.tsx =====
+// Imagens da marca: coloque os dois arquivos na pasta "public" do projeto.
+const LOGO_COMPLETO = '/beehave-logo.png'; // abelha + "beehave" + "Soluções Comportamentais"
+const AMARELO_MARCA = '#FEE42D';
+
 function AplicadorLogin() {
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
+  const [verSenha, setVerSenha] = useState(false);
   const [erro, setErro] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -208,43 +213,84 @@ function AplicadorLogin() {
     setBusy(false);
   }
 
+  const campoCls =
+    'w-full rounded-xl border-2 border-gray-200 bg-white px-4 py-3 text-base text-gray-900 placeholder:text-gray-400 transition focus:border-gray-900 focus:outline-none';
+
   return (
-    <div className="mx-auto max-w-sm">
-    <div className={cardCls}>
-      <div className="mb-4 flex items-center gap-3">
-        <LogoAbelha size={40} />
-        <div>
-          <h1 className="text-xl font-bold text-gray-900">Área do aplicador</h1>
-          <p className="text-sm text-gray-500">Acesso restrito à equipe Beehave</p>
+    <div className="mx-auto max-w-4xl">
+      <div className="grid overflow-hidden rounded-3xl bg-white shadow-xl ring-1 ring-black/5 md:grid-cols-2">
+        {/* Lado da marca */}
+        <div className="relative flex items-center justify-center overflow-hidden px-8 py-10 md:py-16" style={{ backgroundColor: AMARELO_MARCA }}>
+          {/* Favos de mel decorativos nos cantos */}
+          <svg className="pointer-events-none absolute -left-8 -top-8 hidden w-44 opacity-15 md:block" viewBox="0 0 120 113" aria-hidden="true">
+            <g fill="none" stroke="#111" strokeWidth="2.5">
+              <path d="M30 2 L56 17 L56 47 L30 62 L4 47 L4 17 Z" />
+              <path d="M86 2 L112 17 L112 47 L86 62 L60 47 L60 17 Z" />
+              <path d="M58 50 L84 65 L84 95 L58 110 L32 95 L32 65 Z" />
+            </g>
+          </svg>
+          <svg className="pointer-events-none absolute -bottom-8 -right-8 hidden w-44 rotate-180 opacity-15 md:block" viewBox="0 0 120 113" aria-hidden="true">
+            <g fill="none" stroke="#111" strokeWidth="2.5">
+              <path d="M30 2 L56 17 L56 47 L30 62 L4 47 L4 17 Z" />
+              <path d="M86 2 L112 17 L112 47 L86 62 L60 47 L60 17 Z" />
+              <path d="M58 50 L84 65 L84 95 L58 110 L32 95 L32 65 Z" />
+            </g>
+          </svg>
+          <img
+            src={LOGO_COMPLETO}
+            alt="Beehave – Soluções Comportamentais"
+            className="relative w-full max-w-[220px] md:max-w-[340px]"
+          />
+        </div>
+
+        {/* Lado do formulário */}
+        <div className="flex flex-col justify-center px-6 py-8 sm:px-10 md:py-14">
+          <span className="mb-3 inline-flex w-fit items-center gap-2 rounded-full bg-gray-900 px-3 py-1 text-xs font-semibold uppercase tracking-wider" style={{ color: AMARELO_MARCA }}>
+            Área do aplicador
+          </span>
+          <h1 className="text-2xl font-extrabold text-gray-900 sm:text-3xl">Bem-vindo de volta</h1>
+          <p className="mt-1 text-sm text-gray-500">Acesso restrito à equipe Beehave.</p>
+
+          <form onSubmit={entrar} className="mt-6 space-y-4">
+            <div>
+              <label htmlFor="ap-email" className="mb-1.5 block text-sm font-semibold text-gray-800">E-mail</label>
+              <input id="ap-email" type="email" required autoComplete="username" placeholder="seuemail@exemplo.com"
+                className={campoCls} value={email} onChange={(e) => setEmail(e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="ap-senha" className="mb-1.5 block text-sm font-semibold text-gray-800">Senha</label>
+              <div className="relative">
+                <input id="ap-senha" type={verSenha ? 'text' : 'password'} required autoComplete="current-password"
+                  placeholder="Sua senha" className={`${campoCls} pr-20`}
+                  value={senha} onChange={(e) => setSenha(e.target.value)} />
+                <button type="button" onClick={() => setVerSenha(!verSenha)}
+                  className="absolute inset-y-0 right-3 my-auto h-fit rounded-md px-2 py-1 text-xs font-semibold text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+                  aria-label={verSenha ? 'Esconder senha' : 'Mostrar senha'}>
+                  {verSenha ? 'Esconder' : 'Mostrar'}
+                </button>
+              </div>
+            </div>
+
+            {erro && (
+              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{erro}</p>
+            )}
+
+            <button type="submit" disabled={busy}
+              className="w-full rounded-xl bg-gray-900 px-4 py-3.5 text-base font-bold shadow-sm transition hover:bg-black disabled:cursor-not-allowed disabled:opacity-60"
+              style={{ color: AMARELO_MARCA }}>
+              {busy ? 'Entrando…' : 'Entrar'}
+            </button>
+
+            <p className="text-center text-xs text-gray-500">
+              Esqueceu a senha? Peça ao administrador da Beehave para redefinir.
+            </p>
+          </form>
         </div>
       </div>
-      <form onSubmit={entrar} className="space-y-3">
-        <div>
-          <label htmlFor="ap-email" className={labelCls}>E-mail</label>
-          <input id="ap-email" type="email" required autoComplete="username" className={inputCls}
-            value={email} onChange={(e) => setEmail(e.target.value)} />
-        </div>
-        <div>
-          <label htmlFor="ap-senha" className={labelCls}>Senha</label>
-          <input id="ap-senha" type="password" required autoComplete="current-password" className={inputCls}
-            value={senha} onChange={(e) => setSenha(e.target.value)} />
-        </div>
-        {erro && <p role="alert" className="text-sm text-red-600">{erro}</p>}
-        <button type="submit" disabled={busy} className={`${btnCls} w-full`}>
-          {busy ? 'Entrando…' : 'Entrar'}
-        </button>
-        <p className="text-center text-xs text-gray-500">
-          Esqueceu a senha? Peça ao administrador da Beehave para redefinir.
-        </p>
-      </form>
-    </div>
 
       {/* Link para voltar à página principal, fora do card */}
-      <p className="mt-4 text-center">
-        <a
-          href="/"
-          className="text-sm text-gray-500 underline-offset-4 transition-colors hover:text-amber-700 hover:underline"
-        >
+      <p className="mt-5 text-center">
+        <a href="/" className="text-sm font-medium text-gray-500 underline-offset-4 transition-colors hover:text-gray-900 hover:underline">
           &larr; Voltar ao site
         </a>
       </p>
