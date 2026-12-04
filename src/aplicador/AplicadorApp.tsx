@@ -1167,6 +1167,26 @@ function AbaCriancas() {
     carregar();
   }
 
+  async function removerCrianca(c: Crianca) {
+    // Não apaga quem já tem atendimentos, para não perder o histórico
+    const { count, error: eCount } = await supabase
+      .from('aplicador_atendimentos').select('id', { count: 'exact', head: true }).eq('crianca_id', c.id);
+    if (eCount) { setMsg('Não foi possível verificar os atendimentos: ' + eCount.message); return; }
+    if ((count ?? 0) > 0) {
+      setMsg(`Não é possível remover ${c.nome}: já existem ${count} atendimento(s) registrados. Para apagar, exclua antes esses atendimentos na aba Atendimentos.`);
+      return;
+    }
+    if (!window.confirm(`Remover a aprendente ${c.nome}? As atribuições e os locais dela também serão apagados. Esta ação não pode ser desfeita.`)) return;
+    const r1 = await supabase.from('aplicador_atribuicoes').delete().eq('crianca_id', c.id);
+    if (r1.error) { setMsg('Falha ao remover as atribuições: ' + r1.error.message); return; }
+    const r2 = await supabase.from('aplicador_locais').delete().eq('crianca_id', c.id);
+    if (r2.error) { setMsg('Falha ao remover os locais: ' + r2.error.message); return; }
+    const r3 = await supabase.from('aplicador_criancas').delete().eq('id', c.id);
+    if (r3.error) { setMsg('Falha ao remover a aprendente: ' + r3.error.message); return; }
+    setMsg(`Aprendente ${c.nome} removida.`);
+    carregar();
+  }
+
   async function removerLocal(id: number) {
     if (!window.confirm('Remover este local?')) return;
     const { error } = await supabase.from('aplicador_locais').delete().eq('id', id);
@@ -1225,7 +1245,10 @@ function AbaCriancas() {
         {criancas.length === 0 && <p className="text-sm text-gray-500">Nenhuma aprendente cadastrada.</p>}
         {criancas.map((c) => (
           <div key={c.id} className="border-t border-gray-100 py-3 first:border-0">
-            <p className="font-semibold text-gray-900">{c.nome}</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-semibold text-gray-900">{c.nome}</p>
+              <button className="text-sm text-red-600 underline" onClick={() => removerCrianca(c)}>Remover aprendente</button>
+            </div>
             {locais.filter((l) => l.crianca_id === c.id).map((l) => (
               <div key={l.id} className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm text-gray-600">
                 <span>{l.descricao} · {l.endereco}{l.status !== 'aprovado' ? ` · ${l.status}` : ''}</span>
