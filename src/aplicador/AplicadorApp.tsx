@@ -1032,6 +1032,8 @@ function AbaAplicadores({ meuId }: { meuId: string }) {
   const [email, setEmail] = useState('');
   const [nome, setNome] = useState('');
   const [papel, setPapel] = useState<Papel>('aplicador');
+  const [senha, setSenha] = useState('');
+  const [enviando, setEnviando] = useState(false);
   const [msg, setMsg] = useState('');
 
   const carregar = useCallback(async () => {
@@ -1042,9 +1044,29 @@ function AbaAplicadores({ meuId }: { meuId: string }) {
 
   async function vincular(e: FormEvent) {
     e.preventDefault();
-    const { error } = await supabase.rpc('aplicador_admin_vincular', { p_email: email, p_nome: nome, p_papel: papel });
-    setMsg(error ? error.message : 'Acesso liberado.');
-    if (!error) { setEmail(''); setNome(''); carregar(); }
+    setMsg('');
+    const emailLimpo = email.trim().toLowerCase();
+    if (senha) {
+      // Cria a conta (e-mail e senha) direto pelo painel, via função segura no Supabase
+      if (senha.length < 6) { setMsg('A senha precisa ter pelo menos 6 caracteres.'); return; }
+      setEnviando(true);
+      const { data, error } = await supabase.functions.invoke('admin-criar-usuario', {
+        body: { email: emailLimpo, senha, nome: nome.trim(), papel },
+      });
+      setEnviando(false);
+      const r = data as { ok?: boolean; erro?: string } | null;
+      if (error || !r?.ok) {
+        setMsg(r?.erro ?? 'Não foi possível criar o usuário' + (error ? ': ' + error.message : '.'));
+        return;
+      }
+      setMsg(`Usuário criado. ${nome.trim().split(' ')[0]} já pode entrar com esse e-mail e a senha informada.`);
+    } else {
+      // Sem senha: só libera o acesso de uma conta que já existe
+      const { error } = await supabase.rpc('aplicador_admin_vincular', { p_email: emailLimpo, p_nome: nome, p_papel: papel });
+      if (error) { setMsg(error.message); return; }
+      setMsg('Acesso liberado.');
+    }
+    setEmail(''); setNome(''); setSenha(''); carregar();
   }
 
   async function atualizar(id: string, campos: Partial<Pick<Usuario, 'papel' | 'ativo'>>) {
@@ -1058,19 +1080,22 @@ function AbaAplicadores({ meuId }: { meuId: string }) {
       <form onSubmit={vincular} className={`${cardCls} space-y-3`}>
         <h2 className="text-lg font-bold text-gray-900">Liberar acesso</h2>
         <p className="text-sm text-gray-600">
-          Primeiro crie o usuário (e-mail e senha) no Supabase, em Authentication &gt; Users &gt; Add user. Depois digite aqui o mesmo e-mail.
+          Preencha nome, e-mail, senha e papel para criar a conta. A pessoa já pode entrar com esse e-mail e senha. Se a conta já existir, deixe a senha em branco para só liberar o acesso.
         </p>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <div><label className={labelCls} htmlFor="v-nome">Nome</label>
             <input id="v-nome" required className={inputCls} value={nome} onChange={(e) => setNome(e.target.value)} /></div>
           <div><label className={labelCls} htmlFor="v-email">E-mail</label>
             <input id="v-email" type="email" required className={inputCls} value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+          <div><label className={labelCls} htmlFor="v-senha">Senha inicial</label>
+            <input id="v-senha" type="text" autoComplete="new-password" minLength={6} className={inputCls} value={senha}
+              onChange={(e) => setSenha(e.target.value)} placeholder="mínimo 6 caracteres" /></div>
           <div><label className={labelCls} htmlFor="v-papel">Papel</label>
             <select id="v-papel" className={inputCls} value={papel} onChange={(e) => setPapel(e.target.value as Papel)}>
               <option value="aplicador">Aplicador</option><option value="supervisor">Supervisor</option><option value="coordenador">Coordenador</option><option value="psicologo">Psicólogo</option><option value="admin">Administrador</option>
             </select></div>
         </div>
-        <button type="submit" className={btnCls}>Liberar acesso</button>
+        <button type="submit" className={btnCls} disabled={enviando}>{enviando ? 'Criando…' : 'Liberar acesso'}</button>
         {msg && <p role="status" className="text-sm text-amber-900">{msg}</p>}
       </form>
 
