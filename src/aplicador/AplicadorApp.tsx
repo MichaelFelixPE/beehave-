@@ -255,6 +255,7 @@ function AplicadorLogin() {
 // ===== CheckinPanel.tsx =====
 interface LocalOpcao {
   id: number;
+  crianca_id: number;
   descricao: string;
   endereco: string;
   status: string;
@@ -308,7 +309,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
     const [l, c, p, s, f] = await Promise.all([
       supabase
         .from('aplicador_locais')
-        .select('id, descricao, endereco, status, aplicador_criancas(nome)')
+        .select('id, crianca_id, descricao, endereco, status, aplicador_criancas(nome)')
         .or(`status.eq.aprovado,and(status.eq.pendente,sugerido_por.eq.${perfil.id})`)
         .order('descricao'),
       supabase.from('aplicador_criancas').select('id, nome').order('nome'),
@@ -510,6 +511,19 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                   </span>
                 </button>
               ))}
+              {/* Aprendentes atribuídas que ainda não têm local cadastrado */}
+              {criancas
+                .filter((c) => !locais.some((l) => l.crianca_id === c.id))
+                .map((c) => (
+                  <button key={`sem-local-${c.id}`} type="button"
+                    onClick={() => { setErro(''); setInfo(''); setLocalSel(null); setNCrianca(String(c.id)); setNovoAberto(true); }}
+                    className="block w-full rounded-xl border-2 border-dashed border-amber-300 bg-white p-3 text-left">
+                    <span className="font-semibold text-gray-900">{c.nome}</span>
+                    <span className="block text-sm text-amber-800">
+                      Local ainda não cadastrado · toque aqui ao chegar para cadastrar e iniciar o atendimento
+                    </span>
+                  </button>
+                ))}
               {locais.length > 0 && (
                 <button className={`${btnCls} mt-2 w-full`} disabled={localSel === null} onClick={() => { setErro(''); setInfo(''); setCamera('in'); }}>
                   Cheguei ao local
