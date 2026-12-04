@@ -306,14 +306,14 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   const carregar = useCallback(async () => {
     const inicioDia = new Date();
     inicioDia.setHours(0, 0, 0, 0);
-    const [l, c, p, s, f] = await Promise.all([
+    const [l, c, p, s, f, a] = await Promise.all([
       supabase
         .from('aplicador_locais')
         .select('id, crianca_id, descricao, endereco, status, aplicador_criancas(nome)')
         .or(`status.eq.aprovado,and(status.eq.pendente,sugerido_por.eq.${perfil.id})`)
         .order('descricao'),
       supabase.from('aplicador_criancas').select('id, nome').order('nome'),
-      supabase.from('aplicador_locais').select('id, descricao').eq('sugerido_por', perfil.id).eq('status', 'pendente'),
+      supabase.from('aplicador_locais').select('id, crianca_id, descricao').eq('sugerido_por', perfil.id).eq('status', 'pendente'),
       supabase
         .from('aplicador_atendimentos')
         .select('id, checkin_em, checkin_no_local, aplicador_locais(descricao, status, aplicador_criancas(nome))')
@@ -327,18 +327,30 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
         .neq('status', 'em_andamento')
         .gte('checkin_em', inicioDia.toISOString())
         .order('checkin_em', { ascending: false }),
+      // Aprendentes atribuídas a mim neste momento
+      supabase.from('aplicador_atribuicoes').select('crianca_id').eq('aplicador_id', perfil.id),
     ]);
-    const falha = [l, c, p, s, f].find((r) => r.error);
+    const falha = [l, c, p, s, f, a].find((r) => r.error);
     if (falha && falha.error) setErro('Não foi possível carregar os dados: ' + falha.error.message);
-    setLocais((l.data ?? []) as unknown as LocalOpcao[]);
-    setCriancas((c.data ?? []) as CriancaOpcao[]);
-    setPendentes((p.data ?? []) as Pendente[]);
+    // Só mostra aprendentes (e locais delas) que continuam atribuídas a mim.
+    // Se o administrador remover a atribuição, elas somem desta tela.
+    const minhas = new Set(((a.data ?? []) as { crianca_id: number }[]).map((x) => x.crianca_id));
+    setLocais(((l.data ?? []) as unknown as LocalOpcao[]).filter((x) => minhas.has(x.crianca_id)));
+    setCriancas(((c.data ?? []) as CriancaOpcao[]).filter((x) => minhas.has(x.id)));
+    setPendentes(((p.data ?? []) as unknown as (Pendente & { crianca_id: number })[]).filter((x) => minhas.has(x.crianca_id)));
     setSessao((s.data ?? null) as unknown as Sessao | null);
     setFeitos((f.data ?? []) as unknown as Feito[]);
   }, [perfil.id]);
 
   useEffect(() => {
     carregar();
+  }, [carregar]);
+
+  // Atualiza a lista quando a pessoa volta para a aba/app (pega mudanças feitas pelo administrador)
+  useEffect(() => {
+    const aoVoltar = () => { if (document.visibilityState === 'visible') carregar(); };
+    document.addEventListener('visibilitychange', aoVoltar);
+    return () => document.removeEventListener('visibilitychange', aoVoltar);
   }, [carregar]);
 
   useEffect(() => {
