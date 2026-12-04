@@ -103,7 +103,7 @@ interface LogoAbelhaProps {
 
 // Para trocar a imagem, altere só o caminho abaixo.
 // Este é o ícone pequeno que aparece no topo depois do login.
-const CAMINHO_LOGO = 'https://i.imgur.com/KukZ26T.jpg';
+const CAMINHO_LOGO = 'https://imgur.com/RNspfQ7';
 
 function LogoAbelha({ size = 24, className = '' }: LogoAbelhaProps) {
   return (
