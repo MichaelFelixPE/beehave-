@@ -716,6 +716,21 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
     carregar();
   }
 
+  async function excluirAtendimento(l: Linha) {
+    if (!window.confirm(`Excluir este atendimento? As fotos dele também serão apagadas. Esta ação não pode ser desfeita.`)) return;
+    setMsg('');
+    for (const caminho of [l.checkin_foto, l.checkout_foto]) {
+      if (!caminho) continue;
+      const { error } = await supabase.storage.from('aplicador-fotos').remove([caminho]);
+      if (error) { setMsg('Falha ao apagar as fotos: ' + error.message); return; }
+    }
+    const { error } = await supabase.from('aplicador_atendimentos').delete().eq('id', l.id);
+    if (error) { setMsg('Falha ao excluir: ' + error.message); return; }
+    setLinhas((atual) => atual.filter((x) => x.id !== l.id));
+    setTotal((t) => Math.max(0, t - 1));
+    setMsg('Atendimento excluído.');
+  }
+
   async function exportarCsv() {
     const { data, error } = await montar().limit(2000);
     if (error) { setMsg(error.message); return; }
@@ -814,6 +829,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
             <div className="mt-3 flex gap-2">
               <button className={btnSecCls} onClick={() => verFotos(l)}>Ver fotos</button>
               <button className={btnSecCls} onClick={() => abrirEdicao(l)}>Editar</button>
+              <button className={btnSecCls} onClick={() => excluirAtendimento(l)}>Excluir</button>
             </div>
           )}
           {ed && ed.id === l.id && (
