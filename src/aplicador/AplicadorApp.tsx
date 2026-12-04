@@ -184,6 +184,10 @@ function Camera({ titulo, onCapturar, onCancelar }: Props) {
         )}
         <button type="button" className={btnSecCls} onClick={onCancelar}>Cancelar</button>
       </div>
+      {/* Aviso sobre o uso da foto */}
+      <p className="mt-3 text-center text-xs text-gray-500">
+        Esta foto serve apenas para confirmar sua presença no atendimento e não será usada para nenhum outro fim.
+      </p>
     </div>
   );
 }
