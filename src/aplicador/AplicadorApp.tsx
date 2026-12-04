@@ -1212,6 +1212,32 @@ function AbaCriancas() {
         <button type="submit" className={btnCls}>Cadastrar aprendente</button>
       </form>
 
+      <div className={cardCls}>
+        <h2 className="mb-2 text-lg font-bold text-gray-900">Aprendentes e locais</h2>
+        {criancas.length === 0 && <p className="text-sm text-gray-500">Nenhuma aprendente cadastrada.</p>}
+        {criancas.map((c) => (
+          <div key={c.id} className="border-t border-gray-100 py-3 first:border-0">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-semibold text-gray-900">{c.nome}</p>
+              <button className="text-sm text-red-600 underline" onClick={() => removerCrianca(c)}>Remover aprendente</button>
+            </div>
+            {locais.filter((l) => l.crianca_id === c.id).map((l) => (
+              <div key={l.id} className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm text-gray-600">
+                <span>{l.descricao} · {l.endereco}{l.status !== 'aprovado' ? ` · ${l.status}` : ''}</span>
+                <span className="flex items-center gap-2">
+                  <label className="sr-only" htmlFor={`raio-${l.id}`}>Raio em metros</label>
+                  <input id={`raio-${l.id}`} type="number" min={20} max={2000} className={inputCls + ' !w-24'}
+                    value={raios[l.id] ?? String(l.raio_metros)} onChange={(e) => setRaios({ ...raios, [l.id]: e.target.value })} />
+                  <span>m</span>
+                  <button className={btnSecCls} onClick={() => salvarRaio(l)}>Salvar raio</button>
+                  <button className="text-red-600 underline" onClick={() => removerLocal(l.id)}>Remover</button>
+                </span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+
       <form onSubmit={addLocal} className={`${cardCls} space-y-3`}>
         <h2 className="text-lg font-bold text-gray-900">Novo local de atendimento</h2>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -1240,31 +1266,6 @@ function AbaCriancas() {
         </div>
       </form>
 
-      <div className={cardCls}>
-        <h2 className="mb-2 text-lg font-bold text-gray-900">Aprendentes e locais</h2>
-        {criancas.length === 0 && <p className="text-sm text-gray-500">Nenhuma aprendente cadastrada.</p>}
-        {criancas.map((c) => (
-          <div key={c.id} className="border-t border-gray-100 py-3 first:border-0">
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-semibold text-gray-900">{c.nome}</p>
-              <button className="text-sm text-red-600 underline" onClick={() => removerCrianca(c)}>Remover aprendente</button>
-            </div>
-            {locais.filter((l) => l.crianca_id === c.id).map((l) => (
-              <div key={l.id} className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm text-gray-600">
-                <span>{l.descricao} · {l.endereco}{l.status !== 'aprovado' ? ` · ${l.status}` : ''}</span>
-                <span className="flex items-center gap-2">
-                  <label className="sr-only" htmlFor={`raio-${l.id}`}>Raio em metros</label>
-                  <input id={`raio-${l.id}`} type="number" min={20} max={2000} className={inputCls + ' !w-24'}
-                    value={raios[l.id] ?? String(l.raio_metros)} onChange={(e) => setRaios({ ...raios, [l.id]: e.target.value })} />
-                  <span>m</span>
-                  <button className={btnSecCls} onClick={() => salvarRaio(l)}>Salvar raio</button>
-                  <button className="text-red-600 underline" onClick={() => removerLocal(l.id)}>Remover</button>
-                </span>
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
     </div>
   );
 }
