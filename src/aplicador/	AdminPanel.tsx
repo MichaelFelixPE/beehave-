@@ -201,6 +201,41 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
     carregar();
   }
 
+  async function excluirAtendimento(l: Linha) {
+    const quem = l.aplicador_criancas?.nome ?? 'aprendente';
+    if (
+      !window.confirm(
+        `Excluir o atendimento de ${quem} em ${fmtDataHora(l.checkin_em)}? Essa ação não pode ser desfeita.`
+      )
+    )
+      return;
+
+    const { error, count } = await supabase
+      .from('aplicador_atendimentos')
+      .delete({ count: 'exact' })
+      .eq('id', l.id);
+
+    if (error) {
+      setMsg('Não foi possível excluir: ' + error.message);
+      return;
+    }
+    if (!count) {
+      setMsg('Nada foi excluído. Falta liberar a permissão de exclusão no Supabase.');
+      return;
+    }
+
+    const fotosParaApagar = [l.checkin_foto, l.checkout_foto].filter(Boolean) as string[];
+    if (fotosParaApagar.length) {
+      await supabase.storage.from('aplicador-fotos').remove(fotosParaApagar);
+    }
+    supabase.rpc('aplicador_registrar', { p_acao: 'excluiu_atendimento', p_detalhe: { id: l.id } });
+
+    setMsg('Atendimento excluído.');
+    if (ed?.id === l.id) setEd(null);
+    if (linhas.length === 1 && pagina > 0) setPagina(pagina - 1);
+    else carregar();
+  }
+
   async function exportarCsv() {
     const { data, error } = await montar().limit(2000);
     if (error) {
@@ -390,6 +425,12 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
             <div className="mt-3 flex gap-2">
               <button className={btnSecCls} onClick={() => verFotos(l)}>Ver fotos</button>
               <button className={btnSecCls} onClick={() => abrirEdicao(l)}>Editar</button>
+              <button
+                className="rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-600 hover:bg-red-50"
+                onClick={() => excluirAtendimento(l)}
+              >
+                Excluir
+              </button>
             </div>
           )}
           {ed && ed.id === l.id && (
@@ -824,10 +865,3 @@ function AbaCriancas() {
     </div>
   );
 }
-
-/* ====================== ATRIBUIÇÕES ====================== */
-interface Atr {
-  aplicador_id: string;
-  crianca_id: number;
-  aplicador_usuarios: { nome: string } | null;
-  aplicador_criancas:
