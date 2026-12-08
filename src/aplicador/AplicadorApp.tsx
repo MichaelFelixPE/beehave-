@@ -30,16 +30,17 @@ interface Perfil {
 }
 
 // ===== util.ts =====
+// Visual no mesmo estilo da tela de login (branco, detalhes em amarelo e preto)
 const inputCls =
-  'w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-amber-400';
+  'w-full rounded-xl border border-gray-200 bg-gray-50/60 px-3.5 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 transition focus:border-amber-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-amber-100 disabled:opacity-60';
 const btnCls =
-  'rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50';
+  'rounded-xl bg-gray-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-black hover:shadow-md disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0';
 const btnSecCls =
-  'rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50';
+  'rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm font-medium text-gray-700 transition hover:border-amber-300 hover:bg-amber-50/60 disabled:cursor-not-allowed disabled:opacity-50';
 const btnDangerCls =
-  'rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50';
-const cardCls = 'rounded-2xl border border-gray-200 bg-white p-5 shadow-sm';
-const labelCls = 'mb-1 block text-sm font-medium text-gray-700';
+  'rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-red-700 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-50';
+const cardCls = 'rounded-3xl bg-white p-5 shadow-[0_12px_40px_-20px_rgba(0,0,0,0.22)] ring-1 ring-black/5 sm:p-6';
+const labelCls = 'mb-1.5 block text-sm font-medium text-gray-700';
 
 interface Posicao {
   lat: number;
@@ -314,6 +315,32 @@ function AplicadorLogin() {
   );
 }
 
+// ===== FavoTempo (cronômetro em forma de favo) =====
+// O favo vai "enchendo de mel" ao longo de 1 hora de atendimento.
+function FavoTempo({ segundos }: { segundos: number }) {
+  const cheio = Math.min(1, segundos / 3600);
+  const altura = 230 * cheio;
+  return (
+    <div className="relative mx-auto my-5 w-48 sm:w-52">
+      <svg viewBox="0 0 200 230" className="w-full drop-shadow-sm" aria-hidden="true">
+        <defs>
+          <clipPath id="favo-tempo">
+            <path d="M100 6 L192 58 L192 172 L100 224 L8 172 L8 58 Z" />
+          </clipPath>
+        </defs>
+        <path d="M100 6 L192 58 L192 172 L100 224 L8 172 L8 58 Z" fill="#FFFBEA" />
+        <rect x="0" y={230 - altura} width="200" height={altura} fill={AMARELO_MARCA} clipPath="url(#favo-tempo)"
+          style={{ transition: 'y 1s linear, height 1s linear' }} />
+        <path d="M100 6 L192 58 L192 172 L100 224 L8 172 L8 58 Z" fill="none" stroke="#1A1A1A" strokeWidth="6" strokeLinejoin="round" />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-xs font-medium text-gray-600">Tempo de atendimento</span>
+        <span className="text-3xl font-extrabold tabular-nums tracking-tight text-gray-900" aria-live="off">{fmtDuracao(segundos)}</span>
+      </div>
+    </div>
+  );
+}
+
 // ===== CheckinPanel.tsx =====
 interface LocalOpcao {
   id: number;
@@ -548,7 +575,15 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       ) : camera === 'out' ? (
         <Camera titulo="Selfie de saída" onCapturar={fazerCheckout} onCancelar={() => setCamera(null)} />
       ) : sessao ? (
-        <div className={cardCls}>
+        <div className={`${cardCls} relative overflow-hidden`}>
+          <div className="absolute inset-x-0 top-0 h-1.5" style={{ backgroundColor: AMARELO_MARCA }} />
+          <p className="mb-1 inline-flex items-center gap-2 text-sm font-medium text-green-700">
+            <span className="relative flex h-2.5 w-2.5">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-60 motion-reduce:animate-none" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-green-500" />
+            </span>
+            Atendimento em andamento
+          </p>
           <h2 className="text-lg font-bold text-gray-900">
             {sessao.aplicador_locais?.aplicador_criancas?.nome ?? 'Atendimento'} · {sessao.aplicador_locais?.descricao}
           </h2>
@@ -558,11 +593,11 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
               Local novo aguardando aprovação do administrador. Este atendimento ficará marcado para revisão até a aprovação.
             </p>
           )}
-          <p className="my-4 text-center font-mono text-5xl font-bold text-gray-900" aria-live="off">{fmtDuracao(segundos)}</p>
+          <FavoTempo segundos={segundos} />
           <label htmlFor="resumo" className="mb-1 block text-sm font-medium text-gray-700">Resumo da sessão (3 a 4 linhas)</label>
           <textarea id="resumo" rows={5} maxLength={400} value={resumo} onChange={(e) => setResumo(e.target.value)}
             placeholder="O que foi trabalhado e como a aprendente respondeu."
-            className="w-full rounded-lg border border-gray-300 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400" />
+            className={inputCls} />
           <p className="mb-3 text-right text-xs text-gray-500">{resumo.length}/400</p>
           <button className={`${btnDangerCls} w-full`} onClick={pedirCheckout}>Finalizar atendimento</button>
         </div>
@@ -578,7 +613,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
               )}
               {locais.map((l) => (
                 <button key={l.id} type="button" onClick={() => setLocalSel(l.id)}
-                  className={`block w-full rounded-xl border-2 p-3 text-left ${localSel === l.id ? 'border-amber-500 bg-amber-50' : 'border-gray-200 bg-white'}`}>
+                  className={`block w-full rounded-2xl border-2 p-3.5 text-left transition ${localSel === l.id ? 'border-gray-900 bg-amber-50 ring-4 ring-amber-100' : 'border-gray-200 bg-white hover:border-amber-300'}`}>
                   <span className="font-semibold text-gray-900">{l.aplicador_criancas?.nome}</span>
                   <span className="block text-sm text-gray-500">
                     {l.descricao} · {l.endereco}{l.status === 'pendente' ? ' · aguardando aprovação do administrador' : ''}
@@ -591,7 +626,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                 .map((c) => (
                   <button key={`sem-local-${c.id}`} type="button"
                     onClick={() => { setErro(''); setInfo(''); setLocalSel(null); setNCrianca(String(c.id)); setNovoAberto(true); }}
-                    className="block w-full rounded-xl border-2 border-dashed border-amber-300 bg-white p-3 text-left">
+                    className="block w-full rounded-2xl border-2 border-dashed border-amber-300 bg-amber-50/40 p-3.5 text-left transition hover:border-amber-400 hover:bg-amber-50">
                     <span className="font-semibold text-gray-900">{c.nome}</span>
                     <span className="block text-sm text-amber-800">
                       Local ainda não cadastrado · toque aqui ao chegar para cadastrar e iniciar o atendimento
@@ -701,7 +736,7 @@ function AdminPanel({ perfil }: { perfil: Perfil }) {
       <nav className="mb-5 flex flex-wrap gap-2" aria-label="Seções">
         {abas.map((a) => (
           <button key={a.id} onClick={() => setAba(a.id)}
-            className={`rounded-full px-4 py-2 text-sm font-semibold ${aba === a.id ? 'bg-amber-500 text-white' : 'bg-white text-gray-700 border border-gray-300'}`}>
+            className={`rounded-full px-4 py-2 text-sm font-semibold transition ${aba === a.id ? 'bg-gray-900 text-white shadow-sm' : 'bg-white text-gray-700 ring-1 ring-gray-200 hover:bg-amber-50 hover:ring-amber-200'}`}>
             {a.nome}
           </button>
         ))}
@@ -912,7 +947,9 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
       )}
 
       {linhas.map((l) => (
-        <div key={l.id} className={cardCls}>
+        <div key={l.id} className={`${cardCls} relative overflow-hidden`}>
+          {/* Barra lateral com a cor do status */}
+          <div className={`absolute inset-y-0 left-0 w-1.5 ${l.status === 'finalizado' ? 'bg-green-500' : l.status === 'revisar' ? 'bg-red-500' : 'bg-blue-500'}`} />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <strong className="text-gray-900">{l.aplicador_criancas?.nome} · {l.aplicador_locais?.descricao}</strong>
             <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${l.status === 'finalizado' ? 'bg-green-100 text-green-800' : l.status === 'revisar' ? 'bg-red-100 text-red-800' : 'bg-blue-100 text-blue-800'}`}>
@@ -1493,13 +1530,19 @@ export default function AplicadorApp() {
       </div>
     );
   } else if (carregando) {
-    conteudo = <p className="text-center text-gray-500">Carregando…</p>;
+    conteudo = (
+      <div className="flex flex-col items-center gap-3 py-16 text-gray-500">
+        <img src={ICONE_ABELHA} alt="" aria-hidden="true" className="bh-voo h-16 w-16" />
+        <p className="text-sm">Carregando…</p>
+      </div>
+    );
   } else if (!session) {
     conteudo = <AplicadorLogin />;
   } else if (!perfil || !perfil.ativo) {
     conteudo = (
-      <div className={`${cardCls} mx-auto max-w-md text-center`}>
-        <p className="mb-3 text-sm text-gray-700">
+      <div className={`${cardCls} bh-entrar mx-auto max-w-md text-center`}>
+        <img src={ICONE_ABELHA} alt="" aria-hidden="true" className="mx-auto mb-3 h-16 w-16" />
+        <p className="mb-4 text-sm text-gray-700">
           Seu acesso ainda não foi liberado pela Beehave. Fale com o administrador.
         </p>
         <button className={btnSecCls} onClick={() => supabase.auth.signOut()}>Sair</button>
@@ -1508,23 +1551,29 @@ export default function AplicadorApp() {
   } else {
     conteudo = (
       <>
-        <header className="mb-5 flex items-center justify-between gap-3">
+        <header className="relative mb-6 flex items-center justify-between gap-3 overflow-hidden rounded-3xl bg-white px-5 py-4 shadow-[0_12px_40px_-20px_rgba(0,0,0,0.22)] ring-1 ring-black/5">
+          {/* Faixa fina com a cor da marca, igual ao login */}
+          <div className="absolute inset-x-0 top-0 h-1.5" style={{ backgroundColor: AMARELO_MARCA }} />
           <div className="flex items-center gap-3">
-            <LogoAbelha size={36} />
-            <div>
+            <img src={ICONE_ABELHA} alt="" aria-hidden="true" className="bh-voo h-11 w-11" />
+            <img src={NOME_MARCA} alt="Beehave" className="hidden h-7 w-auto sm:block" />
+            <div className="sm:ml-2 sm:border-l sm:border-gray-200 sm:pl-4">
               <p className="font-bold text-gray-900">Olá, {perfil.nome.split(' ')[0]}</p>
               <p className="text-xs text-gray-500">{NOME_PAPEL[perfil.papel]}</p>
             </div>
           </div>
           <button className={btnSecCls} onClick={() => supabase.auth.signOut()}>Sair</button>
         </header>
-        {perfil.papel === 'admin' ? <AdminPanel perfil={perfil} /> : <CheckinPanel perfil={perfil} />}
+        <div className="bh-entrar">
+          {perfil.papel === 'admin' ? <AdminPanel perfil={perfil} /> : <CheckinPanel perfil={perfil} />}
+        </div>
       </>
     );
   }
 
   return (
     <div className="min-h-screen bg-amber-50/40 px-4 pb-12 pt-28">
+      <style>{ANIMACOES_LOGIN}</style>
       <div className="mx-auto max-w-5xl">{conteudo}</div>
     </div>
   );
