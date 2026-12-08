@@ -744,7 +744,7 @@ interface Edicao {
 }
 interface Opcao { id: string | number; nome: string }
 
-const POR_PAGINA = 15;
+const POR_PAGINA = 10; // atendimentos por página
 const SEL = '*, aplicador_usuarios(nome), aplicador_criancas(nome), aplicador_locais(descricao, status)';
 
 function AbaAtendimentos({ leitura }: { leitura: boolean }) {
@@ -763,8 +763,11 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
   const [msg, setMsg] = useState('');
 
   useEffect(() => {
-    supabase.from('aplicador_usuarios').select('id, nome').eq('papel', 'aplicador').order('nome')
-      .then(({ data }) => setAplicadores((data ?? []) as Opcao[]));
+    supabase.from('aplicador_usuarios').select('id, nome, papel')
+      .in('papel', ['aplicador', 'supervisor', 'coordenador', 'psicologo']).order('nome')
+      // Mostra o papel ao lado do nome, ex.: "Maria (Psicólogo)"
+      .then(({ data }) => setAplicadores(((data ?? []) as { id: string; nome: string; papel: Papel }[])
+        .map((x) => ({ id: x.id, nome: `${x.nome} (${NOME_PAPEL[x.papel]})` }))));
     supabase.from('aplicador_criancas').select('id, nome').order('nome')
       .then(({ data }) => setCriancas((data ?? []) as Opcao[]));
   }, []);
@@ -860,7 +863,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
     <div className="space-y-4">
       <div className={`${cardCls} grid gap-3 sm:grid-cols-2 lg:grid-cols-5`}>
         <div>
-          <label className={labelCls} htmlFor="f-ap">Aplicador</label>
+          <label className={labelCls} htmlFor="f-ap">Profissional</label>
           <select id="f-ap" className={inputCls} value={fAplicador} onChange={(e) => { setPagina(0); setFAplicador(e.target.value); }}>
             <option value="">Todos</option>
             {aplicadores.map((o) => <option key={o.id} value={o.id}>{o.nome}</option>)}
@@ -974,9 +977,9 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
       ))}
 
       <div className="flex items-center justify-center gap-3">
-        <button className={btnSecCls} disabled={pagina === 0} onClick={() => setPagina(pagina - 1)}>Anterior</button>
+        <button className={btnSecCls} disabled={pagina === 0} onClick={() => { setPagina(pagina - 1); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Anterior</button>
         <span className="text-sm text-gray-600">Página {pagina + 1} de {paginas}</span>
-        <button className={btnSecCls} disabled={pagina + 1 >= paginas} onClick={() => setPagina(pagina + 1)}>Próxima</button>
+        <button className={btnSecCls} disabled={pagina + 1 >= paginas} onClick={() => { setPagina(pagina + 1); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Próxima</button>
       </div>
     </div>
   );
