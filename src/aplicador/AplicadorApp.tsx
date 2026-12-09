@@ -169,6 +169,7 @@ function Camera({ titulo, onCapturar, onCancelar }: Props) {
   const streamRef = useRef<MediaStream | null>(null);
   const [erro, setErro] = useState('');
   const [pronto, setPronto] = useState(false);
+  const [capturando, setCapturando] = useState(false); // evita registrar duas vezes com toque duplo
 
   useEffect(() => {
     let cancelado = false;
@@ -196,13 +197,17 @@ function Camera({ titulo, onCapturar, onCancelar }: Props) {
 
   function capturar() {
     const v = videoRef.current;
-    if (!v || !v.videoWidth) return;
+    if (!v || !v.videoWidth || capturando) return;
+    setCapturando(true);
     const escala = Math.min(1, 800 / v.videoWidth);
     const c = document.createElement('canvas');
     c.width = Math.round(v.videoWidth * escala);
     c.height = Math.round(v.videoHeight * escala);
     c.getContext('2d')?.drawImage(v, 0, 0, c.width, c.height);
-    c.toBlob((b) => { if (b) onCapturar(b); }, 'image/jpeg', 0.7);
+    c.toBlob((b) => {
+      if (b) onCapturar(b);
+      else setCapturando(false); // falhou ao gerar a foto: deixa tentar de novo
+    }, 'image/jpeg', 0.7);
   }
 
   return (
@@ -215,7 +220,7 @@ function Camera({ titulo, onCapturar, onCancelar }: Props) {
       )}
       <div className="flex gap-2">
         {!erro && (
-          <button type="button" className={`${btnCls} flex-1`} disabled={!pronto} onClick={capturar}>
+          <button type="button" className={`${btnCls} flex-1`} disabled={!pronto || capturando} onClick={capturar}>
             Tirar foto e confirmar
           </button>
         )}
@@ -487,7 +492,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   async function enviarFoto(foto: Blob, tipo: 'checkin' | 'checkout'): Promise<string> {
     const caminho = `${perfil.id}/${Date.now()}_${tipo}.jpg`;
     const { error } = await supabase.storage.from('aplicador-fotos').upload(caminho, foto, { contentType: 'image/jpeg' });
-    if (error) throw new Error('Falha ao enviar a foto: ' + error.message);
+    if (error) throw new Error(explicarErro('enviar a foto', error));
     return caminho;
   }
 
@@ -504,7 +509,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       const { data, error } = await supabase.rpc('aplicador_checkin', {
         p_local_id: localSel, p_lat: pos.lat, p_lng: pos.lng, p_prec: pos.prec, p_foto: caminho,
       });
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(explicarErro('registrar no sistema', error));
       const dentro = (data as { checkin_no_local: boolean }).checkin_no_local;
       setInfo(dentro ? 'Chegada registrada. Presença validada no local.' : 'Chegada registrada, mas você está fora do local cadastrado. O atendimento será sinalizado para revisão.');
       setLocalSel(null);
@@ -528,10 +533,10 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       const caminho = await enviarFoto(foto, 'checkin');
       setInfo('Registrando chegada e enviando o local para aprovação…');
       const { error } = await supabase.rpc('aplicador_checkin_novo_local', {
-        p_crianca_id: Number(nCrianca), p_descricao: nDesc, p_endereco: nEnd,
+        p_crianca_id: Number(nCrianca), p_descricao: nDesc.trim(), p_endereco: nEnd.trim(),
         p_lat: pos.lat, p_lng: pos.lng, p_prec: pos.prec, p_foto: caminho,
       });
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(explicarErro('registrar no sistema', error));
       setInfo('Chegada registrada. A localização foi enviada ao administrador para aprovação. Seu atendimento já pode seguir normalmente.');
       setNovoAberto(false);
       setNCrianca('');
@@ -573,7 +578,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       const { error } = await supabase.rpc('aplicador_checkout', {
         p_lat: pos.lat, p_lng: pos.lng, p_prec: pos.prec, p_foto: caminho, p_resumo: resumo,
       });
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(explicarErro('registrar no sistema', error));
       setResumo('');
       setInfo('Atendimento finalizado. Obrigado!');
       await carregar();
@@ -644,69 +649,62 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
             <p className="text-sm text-gray-600">Nenhuma aprendente atribuída a você ainda. Fale com o administrador.</p>
           ) : (
             <div className="space-y-2">
-              {locais.length === 0 && (
-                <p className="text-sm text-gray-600">Ainda não há local aprovado. Use a opção abaixo para enviar o local onde você está.</p>
-              )}
-              {locais.map((l) => (
-                <button key={l.id} type="button" onClick={() => setLocalSel(l.id)}
-                  className={`block w-full rounded-2xl border-2 p-3.5 text-left transition ${localSel === l.id ? 'border-gray-900 bg-amber-50 ring-4 ring-amber-100' : 'border-gray-200 bg-white hover:border-amber-300'}`}>
-                  <span className="font-semibold text-gray-900">{l.aplicador_criancas?.nome}</span>
-                  <span className="block text-sm text-gray-500">
-                    {l.descricao} · {l.endereco}{l.status === 'pendente' ? ' · aguardando aprovação do administrador' : ''}
-                  </span>
-                </button>
-              ))}
-              {/* Aprendentes atribuídas que ainda não têm local cadastrado */}
-              {criancas
-                .filter((c) => !locais.some((l) => l.crianca_id === c.id))
-                .map((c) => (
-                  <button key={`sem-local-${c.id}`} type="button"
-                    onClick={() => { setErro(''); setInfo(''); setLocalSel(null); setNCrianca(String(c.id)); setNovoAberto(true); }}
-                    className="block w-full rounded-2xl border-2 border-dashed border-amber-300 bg-amber-50/40 p-3.5 text-left transition hover:border-amber-400 hover:bg-amber-50">
-                    <span className="font-semibold text-gray-900">{c.nome}</span>
-                    <span className="block text-sm text-amber-800">
-                      Local ainda não cadastrado · toque aqui ao chegar para cadastrar e iniciar o atendimento
-                    </span>
-                  </button>
-                ))}
-              {locais.length > 0 && (
-                <button className={`${btnCls} mt-2 w-full`} disabled={localSel === null} onClick={() => { setErro(''); setInfo(''); setCamera('in'); }}>
-                  Cheguei ao local
-                </button>
-              )}
+              {/* Cada aprendente com os locais dela e a opção de atender em outro lugar */}
+              {criancas.map((c) => {
+                const locaisDela = locais.filter((l) => l.crianca_id === c.id);
+                const formAberto = novoAberto && nCrianca === String(c.id);
+                return (
+                  <div key={c.id} className="rounded-2xl bg-gray-50/70 p-3 ring-1 ring-gray-100">
+                    <p className="mb-2 px-1 font-semibold text-gray-900">{c.nome}</p>
+                    <div className="space-y-2">
+                      {locaisDela.map((l) => (
+                        <button key={l.id} type="button" onClick={() => { setLocalSel(l.id); setNovoAberto(false); }}
+                          className={`block w-full rounded-xl border-2 p-3 text-left transition ${localSel === l.id ? 'border-gray-900 bg-amber-50 ring-4 ring-amber-100' : 'border-gray-200 bg-white hover:border-amber-300'}`}>
+                          <span className="font-medium text-gray-900">{l.descricao}</span>
+                          <span className="block text-sm text-gray-500">
+                            {l.endereco}{l.status === 'pendente' ? ' · aguardando aprovação do administrador' : ''}
+                          </span>
+                        </button>
+                      ))}
+                      {locaisDela.length === 0 && !formAberto && (
+                        <p className="px-1 text-sm text-amber-800">Ainda não tem local cadastrado.</p>
+                      )}
 
-              <div className="mt-4 border-t border-gray-100 pt-4">
-                {!novoAberto ? (
-                  <button type="button" className={`${btnSecCls} w-full`} onClick={() => { setErro(''); setInfo(''); setNovoAberto(true); }}>
-                    Estou em um local não cadastrado
-                  </button>
-                ) : (
-                  <div className="space-y-3">
-                    <p className="text-sm text-gray-600">
-                      Sua localização atual e a selfie serão enviadas ao administrador, que aprova o local na primeira vez. Você já pode iniciar o atendimento.
-                    </p>
-                    <div>
-                      <label htmlFor="n-cr" className={labelCls}>Aprendente</label>
-                      <select id="n-cr" className={inputCls} value={nCrianca} onChange={(e) => setNCrianca(e.target.value)}>
-                        <option value="">Selecione</option>
-                        {criancas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label htmlFor="n-desc" className={labelCls}>Descrição do local</label>
-                      <input id="n-desc" maxLength={80} className={inputCls} value={nDesc} onChange={(e) => setNDesc(e.target.value)} placeholder="Casa, Colégio X, Clínica…" />
-                    </div>
-                    <div>
-                      <label htmlFor="n-end" className={labelCls}>Endereço</label>
-                      <input id="n-end" maxLength={200} className={inputCls} value={nEnd} onChange={(e) => setNEnd(e.target.value)} placeholder="Rua, número, bairro" />
-                    </div>
-                    <div className="flex gap-2">
-                      <button type="button" className={`${btnCls} flex-1`} onClick={pedirCheckinNovo}>Cheguei ao local novo</button>
-                      <button type="button" className={btnSecCls} onClick={() => setNovoAberto(false)}>Cancelar</button>
+                      {!formAberto ? (
+                        <button type="button"
+                          onClick={() => { setErro(''); setInfo(''); setLocalSel(null); setNCrianca(String(c.id)); setNDesc(''); setNEnd(''); setNovoAberto(true); }}
+                          className="w-full rounded-xl border-2 border-dashed border-amber-300 bg-white px-3 py-2.5 text-left text-sm font-medium text-amber-900 transition hover:border-amber-400 hover:bg-amber-50">
+                          + {locaisDela.length === 0 ? 'Cadastrar o local onde estou' : 'Estou em outro lugar (casa, praça, shopping…)'}
+                        </button>
+                      ) : (
+                        <div className="space-y-3 rounded-xl bg-white p-3 ring-1 ring-amber-200">
+                          <p className="text-sm text-gray-600">
+                            Sua localização atual e a selfie vão para o administrador aprovar este local. O atendimento já começa normalmente.
+                          </p>
+                          <div>
+                            <label htmlFor={`n-desc-${c.id}`} className={labelCls}>Que lugar é este?</label>
+                            <input id={`n-desc-${c.id}`} maxLength={80} className={inputCls} value={nDesc} onChange={(e) => setNDesc(e.target.value)} placeholder="Casa, Praça X, Shopping Y…" />
+                          </div>
+                          <div>
+                            <label htmlFor={`n-end-${c.id}`} className={labelCls}>Endereço</label>
+                            <input id={`n-end-${c.id}`} maxLength={200} className={inputCls} value={nEnd} onChange={(e) => setNEnd(e.target.value)} placeholder="Rua, número, bairro" />
+                          </div>
+                          <div className="flex gap-2">
+                            <button type="button" className={`${btnCls} flex-1`} onClick={pedirCheckinNovo}>Cheguei a este lugar</button>
+                            <button type="button" className={btnSecCls} onClick={() => setNovoAberto(false)}>Cancelar</button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
-                )}
-              </div>
+                );
+              })}
+
+              {locais.length > 0 && !novoAberto && (
+                <button className={`${btnCls} mt-2 w-full`} disabled={localSel === null} onClick={() => { setErro(''); setInfo(''); setCamera('in'); }}>
+                  {localSel === null ? 'Escolha o local acima' : 'Cheguei ao local'}
+                </button>
+              )}
 
               {pendentes.length > 0 && (
                 <p className="pt-2 text-xs text-gray-500">
