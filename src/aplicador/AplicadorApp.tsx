@@ -97,6 +97,37 @@ function semAcento(t: string): string {
   return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 }
 
+// Explica o erro do banco em palavras simples
+function explicarErro(acao: string, err: { message?: string; code?: string } | null | undefined): string {
+  const m = (err?.message ?? '').toLowerCase();
+  if (m.includes('failed to fetch') || m.includes('network') || m.includes('load failed')) {
+    return `Não foi possível ${acao}: sem conexão com a internet. Confira a internet e toque em "Tentar de novo".`;
+  }
+  if (err?.code === '42501' || m.includes('permission') || m.includes('row-level security')) {
+    return `Não foi possível ${acao}: sua conta não tem permissão para isso. Fale com o administrador.`;
+  }
+  if (m.includes('jwt') || m.includes('expired')) {
+    return `Não foi possível ${acao}: sua sessão expirou. Saia e entre de novo.`;
+  }
+  return `Não foi possível ${acao}. Detalhe: ${err?.message ?? 'erro desconhecido'}.`;
+}
+
+// Caixa vermelha de erro, com botão para tentar de novo
+function AvisoErro({ texto, onTentar }: { texto: string; onTentar?: () => void }) {
+  if (!texto) return null;
+  return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+      <span>{texto}</span>
+      {onTentar && (
+        <button type="button" onClick={onTentar}
+          className="rounded-xl bg-white px-3 py-1.5 text-sm font-semibold text-red-700 ring-1 ring-red-200 transition hover:bg-red-100">
+          Tentar de novo
+        </button>
+      )}
+    </div>
+  );
+}
+
 function msgErro(e: unknown): string {
   return e instanceof Error ? e.message : 'Erro inesperado. Tente novamente.';
 }
@@ -425,7 +456,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       supabase.from('aplicador_atribuicoes').select('crianca_id').eq('aplicador_id', perfil.id),
     ]);
     const falha = [l, c, p, s, f, a].find((r) => r.error);
-    if (falha && falha.error) setErro('Não foi possível carregar os dados: ' + falha.error.message);
+    if (falha && falha.error) setErro(explicarErro('carregar seus atendimentos', falha.error));
     // Só mostra aprendentes (e locais delas) que continuam atribuídas a mim.
     // Se o administrador remover a atribuição, elas somem desta tela.
     const minhas = new Set(((a.data ?? []) as { crianca_id: number }[]).map((x) => x.crianca_id));
@@ -896,27 +927,38 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
   const [ed, setEd] = useState<Edicao | null>(null);
   const [fotos, setFotos] = useState<string[]>([]);
   const [msg, setMsg] = useState('');
+  const [erroCarga, setErroCarga] = useState('');
+  const [tentativa, setTentativa] = useState(0);
 
   useEffect(() => {
+    setErroCarga('');
     supabase.from('aplicador_usuarios').select('id, nome, papel')
       .in('papel', ['aplicador', 'supervisor', 'coordenador', 'psicologo']).order('nome')
       // Mostra o papel ao lado do nome, ex.: "Maria (Psicólogo)"
-      .then(({ data }) => setAplicadores(((data ?? []) as { id: string; nome: string; papel: Papel }[])
-        .map((x) => ({ id: x.id, nome: `${x.nome} (${NOME_PAPEL[x.papel]})` }))));
+      .then(({ data, error }) => {
+        if (error) setErroCarga(explicarErro('carregar a lista de profissionais do filtro', error));
+        setAplicadores(((data ?? []) as { id: string; nome: string; papel: Papel }[])
+          .map((x) => ({ id: x.id, nome: `${x.nome} (${NOME_PAPEL[x.papel]})` })));
+      });
     supabase.from('aplicador_criancas').select('id, nome').order('nome')
-      .then(({ data }) => setCriancas((data ?? []) as Opcao[]));
+      .then(({ data, error }) => {
+        if (error) setErroCarga(explicarErro('carregar a lista de aprendentes do filtro', error));
+        setCriancas((data ?? []) as Opcao[]);
+      });
     // Equipes para o filtro (todos os integrantes de cada equipe)
     Promise.all([
       supabase.from('aplicador_equipes').select('id, nome, crianca_id, supervisor_id, coordenador_id').order('nome'),
       supabase.from('aplicador_equipe_aplicadores').select('equipe_id, aplicador_id'),
     ]).then(([e, m]) => {
+      const f = e.error ?? m.error;
+      if (f) setErroCarga(explicarErro('carregar as equipes do filtro', f));
       const mm = (m.data ?? []) as MembroLinha[];
       setEquipesF(((e.data ?? []) as EquipeLinha[]).map((x) => ({
         ...x,
         membros: [x.supervisor_id, ...(x.coordenador_id ? [x.coordenador_id] : []), ...mm.filter((y) => y.equipe_id === x.id).map((y) => y.aplicador_id)],
       })));
     });
-  }, []);
+  }, [tentativa]);
 
   const montar = useCallback(() => {
     let q = supabase.from('aplicador_atendimentos').select(SEL, { count: 'exact' });
@@ -932,7 +974,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
 
   const carregar = useCallback(async () => {
     const { data, count, error } = await montar().range(pagina * POR_PAGINA, pagina * POR_PAGINA + POR_PAGINA - 1);
-    if (error) { setMsg(error.message); return; }
+    if (error) { setErroCarga(explicarErro('carregar os atendimentos', error)); return; }
     setLinhas((data ?? []) as unknown as Linha[]);
     setTotal(count ?? 0);
   }, [montar, pagina]);
@@ -943,9 +985,11 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
     const urls: string[] = [];
     for (const caminho of [l.checkin_foto, l.checkout_foto]) {
       if (!caminho) continue;
-      const { data } = await supabase.storage.from('aplicador-fotos').createSignedUrl(caminho, 300);
+      const { data, error } = await supabase.storage.from('aplicador-fotos').createSignedUrl(caminho, 300);
+      if (error) { setMsg(explicarErro('abrir as fotos deste atendimento', error)); return; }
       if (data?.signedUrl) urls.push(data.signedUrl);
     }
+    if (urls.length === 0) { setMsg('Este atendimento não tem fotos salvas.'); return; }
     setFotos(urls);
   }
 
@@ -1054,6 +1098,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
         <p className="text-sm text-gray-600">{total} atendimento(s)</p>
         <button className={btnSecCls} onClick={exportarCsv}>Exportar CSV</button>
       </div>
+      <AvisoErro texto={erroCarga} onTentar={() => { setTentativa((t) => t + 1); carregar(); }} />
       {msg && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{msg}</p>}
 
       {fotos.length > 0 && (
@@ -1169,7 +1214,7 @@ function AbaLocaisPendentes({ onMudou }: { onMudou: () => void }) {
       .select('id, descricao, endereco, latitude, longitude, raio_metros, precisao_m, sugerido_em, aplicador_criancas(nome), aplicador_usuarios!sugerido_por(nome)')
       .eq('status', 'pendente')
       .order('sugerido_em', { ascending: true });
-    if (error) { setMsg(error.message); return; }
+    if (error) { setMsg(explicarErro('carregar os locais pendentes', error)); return; }
     setLista((data ?? []) as unknown as Pendente[]);
   }, []);
   useEffect(() => { carregar(); }, [carregar]);
@@ -1258,8 +1303,12 @@ function AbaAplicadores({ meuId }: { meuId: string }) {
   const [enviando, setEnviando] = useState(false);
   const [msg, setMsg] = useState('');
 
+  const [erroCarga, setErroCarga] = useState('');
+
   const carregar = useCallback(async () => {
-    const { data } = await supabase.from('aplicador_usuarios').select('*').order('nome');
+    setErroCarga('');
+    const { data, error } = await supabase.from('aplicador_usuarios').select('*').order('nome');
+    if (error) setErroCarga(explicarErro('carregar a lista de pessoas com acesso', error));
     setLista((data ?? []) as Usuario[]);
   }, []);
   useEffect(() => { carregar(); }, [carregar]);
@@ -1323,6 +1372,7 @@ function AbaAplicadores({ meuId }: { meuId: string }) {
 
       <div className={cardCls}>
         <h2 className="mb-2 text-lg font-bold text-gray-900">Pessoas com acesso</h2>
+        <AvisoErro texto={erroCarga} onTentar={carregar} />
         {lista.map((u) => (
           <div key={u.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 py-3 first:border-0">
             <div>
@@ -1362,6 +1412,7 @@ function AbaCriancas() {
   const [lLng, setLLng] = useState('');
   const [lRaio, setLRaio] = useState('200');
   const [raios, setRaios] = useState<Record<number, string>>({});
+  const [erroCarga, setErroCarga] = useState('');
   const [msg, setMsg] = useState('');
 
   const carregar = useCallback(async () => {
@@ -1370,6 +1421,8 @@ function AbaCriancas() {
       supabase.from('aplicador_locais').select('*').order('descricao'),
       supabase.from('aplicador_usuarios').select('id, nome').in('papel', ['supervisor','coordenador','psicologo']).order('nome'),
     ]);
+    const falha = c.error ?? l.error ?? m.error;
+    setErroCarga(falha ? explicarErro('carregar as aprendentes e os locais', falha) : '');
     setCriancas((c.data ?? []) as Crianca[]);
     setLocais((l.data ?? []) as LocalLinha[]);
     setMedicos((m.data ?? []) as Opcao[]);
@@ -1410,26 +1463,15 @@ function AbaCriancas() {
     const r = Number(raios[l.id] ?? l.raio_metros);
     if (!Number.isFinite(r) || r < 20 || r > 2000) { setMsg('O raio deve ficar entre 20 e 2000 metros.'); return; }
     const { error } = await supabase.from('aplicador_locais').update({ raio_metros: Math.round(r) }).eq('id', l.id);
-    setMsg(error ? error.message : 'Raio atualizado.');
+    setMsg(error ? explicarErro('salvar o raio', error) : 'Raio atualizado.');
     carregar();
   }
 
   async function removerCrianca(c: Crianca) {
-    // Não apaga quem já tem atendimentos, para não perder o histórico
-    const { count, error: eCount } = await supabase
-      .from('aplicador_atendimentos').select('id', { count: 'exact', head: true }).eq('crianca_id', c.id);
-    if (eCount) { setMsg('Não foi possível verificar os atendimentos: ' + eCount.message); return; }
-    if ((count ?? 0) > 0) {
-      setMsg(`Não é possível remover ${c.nome}: já existem ${count} atendimento(s) registrados. Para apagar, exclua antes esses atendimentos na aba Atendimentos.`);
-      return;
-    }
-    if (!window.confirm(`Remover a aprendente ${c.nome}? As atribuições e os locais dela também serão apagados. Esta ação não pode ser desfeita.`)) return;
-    const r1 = await supabase.from('aplicador_atribuicoes').delete().eq('crianca_id', c.id);
-    if (r1.error) { setMsg('Falha ao remover as atribuições: ' + r1.error.message); return; }
-    const r2 = await supabase.from('aplicador_locais').delete().eq('crianca_id', c.id);
-    if (r2.error) { setMsg('Falha ao remover os locais: ' + r2.error.message); return; }
-    const r3 = await supabase.from('aplicador_criancas').delete().eq('id', c.id);
-    if (r3.error) { setMsg('Falha ao remover a aprendente: ' + r3.error.message); return; }
+    if (!window.confirm(`Remover a aprendente ${c.nome}? As atribuições, equipes e locais dela também serão apagados. Esta ação não pode ser desfeita.`)) return;
+    // Tudo de uma vez no banco: se a aprendente tiver atendimentos, nada é apagado
+    const { error } = await supabase.rpc('aplicador_remover_crianca', { p_crianca_id: c.id });
+    if (error) { setMsg(error.message.includes('atendimento') ? error.message : explicarErro('remover a aprendente', error)); return; }
     setMsg(`Aprendente ${c.nome} removida.`);
     carregar();
   }
@@ -1443,6 +1485,7 @@ function AbaCriancas() {
 
   return (
     <div className="space-y-4">
+      <AvisoErro texto={erroCarga} onTentar={carregar} />
       {msg && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{msg}</p>}
 
       <form onSubmit={addCrianca} className={`${cardCls} space-y-3`}>
@@ -1533,6 +1576,7 @@ function AbaEquipes() {
   const [coord, setCoord] = useState('');
   const [aps, setAps] = useState<string[]>([]);
   const [addAp, setAddAp] = useState<Record<number, string>>({});
+  const [erroCarga, setErroCarga] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -1544,7 +1588,7 @@ function AbaEquipes() {
       supabase.from('aplicador_criancas').select('id, nome').order('nome'),
     ]);
     const falha = [e, m, u, c].find((r) => r.error);
-    if (falha?.error) setMsg('Não foi possível carregar as equipes: ' + falha.error.message);
+    setErroCarga(falha?.error ? explicarErro('carregar as equipes', falha.error) : '');
     setEquipes((e.data ?? []) as EquipeLinha[]);
     setMembros((m.data ?? []) as MembroLinha[]);
     setUsuarios((u.data ?? []) as UsuarioCurto[]);
@@ -1562,24 +1606,20 @@ function AbaEquipes() {
     if (!crianca || !sup) { setMsg('Escolha a aprendente e o supervisor.'); return; }
     if (aps.length === 0) { setMsg('Escolha pelo menos um aplicador.'); return; }
     setBusy(true);
-    const { data, error } = await supabase.from('aplicador_equipes').insert({
-      nome: nome.trim(), crianca_id: Number(crianca), supervisor_id: sup, coordenador_id: coord || null,
-    }).select('id').single();
-    if (error || !data) { setBusy(false); setMsg('Não foi possível criar a equipe: ' + (error?.message ?? '')); return; }
-    const novoId = (data as { id: number }).id;
-    const r = await supabase.from('aplicador_equipe_aplicadores').insert(aps.map((a) => ({ equipe_id: novoId, aplicador_id: a })));
-    if (r.error) {
-      await supabase.from('aplicador_equipes').delete().eq('id', novoId);
-      setBusy(false); setMsg('Não foi possível adicionar os aplicadores: ' + r.error.message); return;
-    }
+    // Cria a equipe e os aplicadores de uma vez só; todos recebem a atribuição da aprendente
+    const { error } = await supabase.rpc('aplicador_criar_equipe', {
+      p_nome: nome.trim(), p_crianca_id: Number(crianca), p_supervisor_id: sup,
+      p_coordenador_id: coord || null, p_aplicadores: aps,
+    });
+    if (error) { setBusy(false); setMsg(explicarErro('criar a equipe', error)); return; }
     setBusy(false);
-    setMsg(`Equipe "${nome.trim()}" criada.`);
+    setMsg(`Equipe "${nome.trim()}" criada. A aprendente já foi atribuída a todos da equipe.`);
     setNome(''); setCrianca(''); setSup(''); setCoord(''); setAps([]);
     carregar();
   }
 
   async function removerEquipe(eq: EquipeLinha) {
-    if (!window.confirm(`Remover a equipe "${eq.nome}"? Os atendimentos não são apagados, só a equipe.`)) return;
+    if (!window.confirm(`Remover a equipe "${eq.nome}"? Os atendimentos não são apagados. As pessoas da equipe perdem a atribuição desta aprendente, a não ser que estejam em outra equipe dela.`)) return;
     const { error } = await supabase.from('aplicador_equipes').delete().eq('id', eq.id);
     setMsg(error ? 'Não foi possível remover: ' + error.message : 'Equipe removida.');
     carregar();
@@ -1604,12 +1644,13 @@ function AbaEquipes() {
 
   return (
     <div className="space-y-4">
+      <AvisoErro texto={erroCarga} onTentar={carregar} />
       {msg && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{msg}</p>}
 
       <form onSubmit={criar} className={`${cardCls} space-y-4`}>
         <div>
           <h2 className="text-lg font-bold text-gray-900">Nova equipe</h2>
-          <p className="text-sm text-gray-500">Cada equipe cuida de uma aprendente. O supervisor vê os resumos do coordenador e dos aplicadores; o coordenador vê os dos aplicadores.</p>
+          <p className="text-sm text-gray-500">Cada equipe cuida de uma aprendente. O supervisor vê os resumos do coordenador e dos aplicadores; o coordenador vê os dos aplicadores. Todos da equipe recebem a atribuição da aprendente automaticamente.</p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div><label className={labelCls} htmlFor="eq-nome">Nome da equipe</label>
@@ -1713,6 +1754,7 @@ function AbaAtribuicoes() {
   const [criancas, setCriancas] = useState<Opcao[]>([]);
   const [ap, setAp] = useState('');
   const [cr, setCr] = useState('');
+  const [erroCarga, setErroCarga] = useState('');
   const [msg, setMsg] = useState('');
 
   const carregar = useCallback(async () => {
@@ -1723,6 +1765,8 @@ function AbaAtribuicoes() {
         .eq('ativo', true).order('nome'),
       supabase.from('aplicador_criancas').select('id, nome').order('nome'),
     ]);
+    const falha = a.error ?? u.error ?? c.error;
+    setErroCarga(falha ? explicarErro('carregar as atribuições', falha) : '');
     setLista((a.data ?? []) as unknown as Atr[]);
     // Mostra o papel ao lado do nome, ex.: "Maria (Psicólogo)"
     setAplicadores(((u.data ?? []) as { id: string; nome: string; papel: Papel }[])
@@ -1739,7 +1783,22 @@ function AbaAtribuicoes() {
   }
 
   async function remover(a: Atr) {
-    await supabase.from('aplicador_atribuicoes').delete().eq('aplicador_id', a.aplicador_id).eq('crianca_id', a.crianca_id);
+    // Quem está numa equipe desta aprendente recebe a atribuição pela equipe
+    const { data: eqs } = await supabase.from('aplicador_equipes').select('id, nome, supervisor_id, coordenador_id').eq('crianca_id', a.crianca_id);
+    const lista = (eqs ?? []) as { id: number; nome: string; supervisor_id: string; coordenador_id: string | null }[];
+    let naEquipe = lista.find((e) => e.supervisor_id === a.aplicador_id || e.coordenador_id === a.aplicador_id);
+    if (!naEquipe && lista.length > 0) {
+      const { data: mem } = await supabase.from('aplicador_equipe_aplicadores').select('equipe_id')
+        .eq('aplicador_id', a.aplicador_id).in('equipe_id', lista.map((e) => e.id));
+      const m = (mem ?? []) as { equipe_id: number }[];
+      if (m.length > 0) naEquipe = lista.find((e) => e.id === m[0].equipe_id);
+    }
+    if (naEquipe) {
+      setMsg(`${a.aplicador_usuarios?.nome ?? 'Esta pessoa'} faz parte da equipe "${naEquipe.nome}" desta aprendente. Para tirar a atribuição, tire a pessoa da equipe na aba Equipes.`);
+      return;
+    }
+    const { error } = await supabase.from('aplicador_atribuicoes').delete().eq('aplicador_id', a.aplicador_id).eq('crianca_id', a.crianca_id);
+    setMsg(error ? explicarErro('remover a atribuição', error) : 'Atribuição removida.');
     carregar();
   }
 
@@ -1747,6 +1806,7 @@ function AbaAtribuicoes() {
     <div className="space-y-4">
       <form onSubmit={adicionar} className={`${cardCls} space-y-3`}>
         <h2 className="text-lg font-bold text-gray-900">Atribuir profissional a uma Aprendente</h2>
+        <p className="text-sm text-gray-500">Quem entra numa equipe (aba Equipes) já recebe a atribuição automaticamente. Use esta tela só para quem atende fora de equipe.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           <div><label className={labelCls} htmlFor="a-ap">Profissional</label>
             <select id="a-ap" required className={inputCls} value={ap} onChange={(e) => setAp(e.target.value)}>
@@ -1765,6 +1825,7 @@ function AbaAtribuicoes() {
 
       <div className={cardCls}>
         <h2 className="mb-2 text-lg font-bold text-gray-900">Atribuições atuais</h2>
+        <AvisoErro texto={erroCarga} onTentar={carregar} />
         {lista.length === 0 && <p className="text-sm text-gray-500">Nenhuma atribuição.</p>}
         {lista.map((a) => (
           <div key={a.aplicador_id + '-' + a.crianca_id} className="flex items-center justify-between border-t border-gray-100 py-2 first:border-0">
@@ -1784,6 +1845,8 @@ export default function AplicadorApp() {
   const [session, setSession] = useState<Session | null>(null);
   const [perfil, setPerfil] = useState<Perfil | null>(null);
   const [carregando, setCarregando] = useState(true);
+  const [erroPerfil, setErroPerfil] = useState('');
+  const [tentativaPerfil, setTentativaPerfil] = useState(0);
 
   useEffect(() => {
     if (!supabaseConfigurado) {
@@ -1814,15 +1877,16 @@ export default function AplicadorApp() {
       .select('*')
       .eq('id', uid)
       .maybeSingle()
-      .then(({ data }) => {
+      .then(({ data, error }) => {
         if (!ativo) return;
+        setErroPerfil(error ? explicarErro('carregar o seu perfil', error) : '');
         setPerfil((data as Perfil | null) ?? null);
         setCarregando(false);
       });
     return () => {
       ativo = false;
     };
-  }, [uid]);
+  }, [uid, tentativaPerfil]);
 
   let conteudo;
   if (!supabaseConfigurado) {
@@ -1840,6 +1904,15 @@ export default function AplicadorApp() {
     );
   } else if (!session) {
     conteudo = <AplicadorLogin />;
+  } else if (erroPerfil) {
+    // Falha de conexão não é o mesmo que "acesso não liberado"
+    conteudo = (
+      <div className={`${cardCls} bh-entrar mx-auto max-w-md space-y-4 text-center`}>
+        <img src={ICONE_ABELHA} alt="" aria-hidden="true" className="mx-auto h-16 w-16" />
+        <AvisoErro texto={erroPerfil} onTentar={() => { setCarregando(true); setTentativaPerfil((t) => t + 1); }} />
+        <button className={btnSecCls} onClick={() => supabase.auth.signOut()}>Sair</button>
+      </div>
+    );
   } else if (!perfil || !perfil.ativo) {
     conteudo = (
       <div className={`${cardCls} bh-entrar mx-auto max-w-md text-center`}>
