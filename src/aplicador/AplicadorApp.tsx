@@ -92,6 +92,11 @@ function paraInputLocal(iso: string | null): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+// Compara textos sem acento e sem diferença de maiúsculas (ex.: "joao" acha "João")
+function semAcento(t: string): string {
+  return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
 function msgErro(e: unknown): string {
   return e instanceof Error ? e.message : 'Erro inesperado. Tente novamente.';
 }
@@ -1628,18 +1633,28 @@ function AbaEquipes() {
         <fieldset>
           <legend className={labelCls}>Aplicadores (um ou mais)</legend>
           {ativosDo('aplicador').length === 0 && <p className="text-sm text-gray-500">Nenhum aplicador ativo cadastrado.</p>}
-          <div className="flex flex-wrap gap-2">
-            {ativosDo('aplicador').map((u) => {
-              const marcado = aps.includes(u.id);
-              return (
-                <label key={u.id} className={`cursor-pointer rounded-full px-3 py-1.5 text-sm font-medium transition ${marcado ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 ring-1 ring-gray-200 hover:bg-amber-50'}`}>
-                  <input type="checkbox" className="sr-only" checked={marcado}
-                    onChange={() => setAps(marcado ? aps.filter((x) => x !== u.id) : [...aps, u.id])} />
-                  {u.nome}
-                </label>
-              );
-            })}
-          </div>
+
+          {/* Um campo só: escolher um nome adiciona como etiqueta; o × tira */}
+          {ativosDo('aplicador').length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {aps.map((id) => (
+                <span key={id} className="inline-flex items-center gap-1 rounded-full bg-gray-900 px-3 py-1.5 text-sm text-white">
+                  {nomeDe(id)}
+                  <button type="button" className="ml-1 text-white/70 hover:text-white" aria-label={`Tirar ${nomeDe(id)}`}
+                    onClick={() => setAps(aps.filter((x) => x !== id))}>×</button>
+                </span>
+              ))}
+              {ativosDo('aplicador').some((u) => !aps.includes(u.id)) && (
+                <select aria-label="Adicionar aplicador" className={inputCls + ' !w-auto min-w-[12rem]'} value=""
+                  onChange={(e) => { if (e.target.value) setAps([...aps, e.target.value]); }}>
+                  <option value="">{aps.length === 0 ? 'Escolher aplicador…' : '+ Adicionar outro'}</option>
+                  {ativosDo('aplicador').filter((u) => !aps.includes(u.id)).map((u) => (
+                    <option key={u.id} value={u.id}>{u.nome}</option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
         </fieldset>
         <button type="submit" className={btnCls} disabled={busy}>{busy ? 'Criando…' : 'Criar equipe'}</button>
       </form>
