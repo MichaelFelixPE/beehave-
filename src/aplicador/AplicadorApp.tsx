@@ -704,12 +704,103 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
           ))
         )}
       </div>
+
+      {/* Supervisor e coordenador veem os atendimentos das pessoas das suas equipes */}
+      {(perfil.papel === 'supervisor' || perfil.papel === 'coordenador') && <EquipeAtendimentos />}
+    </div>
+  );
+}
+
+
+// ===== EquipeAtendimentos (supervisor e coordenador) =====
+// Supervisor vê os atendimentos do coordenador e dos aplicadores das equipes dele.
+// Coordenador vê os atendimentos dos aplicadores das equipes dele.
+interface MinhaEquipe { id: number; nome: string; crianca_nome: string; meu_papel: string }
+interface AtendEquipe {
+  id: number; equipe_nome: string; profissional_nome: string; profissional_papel: Papel;
+  crianca_nome: string; local_descricao: string | null; checkin_em: string; checkout_em: string | null;
+  duracao_min: number | null; status: string; resumo: string | null;
+}
+const POR_PAGINA_EQUIPE = 10;
+
+function EquipeAtendimentos() {
+  const [equipes, setEquipes] = useState<MinhaEquipe[]>([]);
+  const [fEquipe, setFEquipe] = useState('');
+  const [linhas, setLinhas] = useState<AtendEquipe[]>([]);
+  const [pagina, setPagina] = useState(0);
+  const [erro, setErro] = useState('');
+
+  useEffect(() => {
+    supabase.rpc('aplicador_minhas_equipes').then(({ data, error }) => {
+      if (error) { setErro('Não foi possível carregar suas equipes: ' + error.message); return; }
+      setEquipes((data ?? []) as MinhaEquipe[]);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (equipes.length === 0) return;
+    supabase.rpc('aplicador_atendimentos_equipe', { p_equipe_id: fEquipe ? Number(fEquipe) : null })
+      .then(({ data, error }) => {
+        if (error) { setErro('Não foi possível carregar os atendimentos da equipe: ' + error.message); return; }
+        setLinhas((data ?? []) as AtendEquipe[]);
+        setPagina(0);
+      });
+  }, [fEquipe, equipes.length]);
+
+  if (equipes.length === 0 && !erro) return null;
+
+  const paginas = Math.max(1, Math.ceil(linhas.length / POR_PAGINA_EQUIPE));
+  const visiveis = linhas.slice(pagina * POR_PAGINA_EQUIPE, pagina * POR_PAGINA_EQUIPE + POR_PAGINA_EQUIPE);
+
+  return (
+    <div className={cardCls}>
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-gray-900">Atendimentos da equipe</h2>
+          <p className="text-sm text-gray-500">Resumos registrados pelas pessoas que você acompanha.</p>
+        </div>
+        <div className="w-full sm:w-64">
+          <label htmlFor="eq-filtro" className={labelCls}>Equipe</label>
+          <select id="eq-filtro" className={inputCls} value={fEquipe} onChange={(e) => setFEquipe(e.target.value)}>
+            <option value="">Todas as minhas equipes</option>
+            {equipes.map((e) => <option key={e.id} value={e.id}>{e.nome} ({e.crianca_nome})</option>)}
+          </select>
+        </div>
+      </div>
+      {erro && <p role="alert" className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-700">{erro}</p>}
+      {visiveis.length === 0 && !erro && <p className="text-sm text-gray-500">Nenhum atendimento registrado ainda por esta equipe.</p>}
+      <div className="space-y-3">
+        {visiveis.map((l) => (
+          <div key={l.id} className="relative overflow-hidden rounded-2xl bg-gray-50/70 p-4 pl-5 ring-1 ring-gray-100">
+            <div className={`absolute inset-y-0 left-0 w-1.5 ${l.status === 'finalizado' ? 'bg-green-500' : l.status === 'revisar' ? 'bg-red-500' : 'bg-blue-500'}`} />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-gray-900">{l.profissional_nome} <span className="font-normal text-gray-500">({NOME_PAPEL[l.profissional_papel] ?? l.profissional_papel})</span></strong>
+              <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${l.status === 'finalizado' ? 'bg-green-100 text-green-800' : l.status === 'revisar' ? 'bg-red-100 text-red-800' : 'bg-blue-100 text-blue-800'}`}>
+                {l.status === 'finalizado' ? 'Validado' : l.status === 'revisar' ? 'Revisar' : 'Em andamento'}
+              </span>
+            </div>
+            <p className="text-sm text-gray-600">
+              {l.crianca_nome}{l.local_descricao ? ` · ${l.local_descricao}` : ''} · {fmtDataHora(l.checkin_em)} até {fmtDataHora(l.checkout_em)}
+              {l.duracao_min !== null && ` (${l.duracao_min} min)`}
+            </p>
+            <p className="text-xs text-gray-500">Equipe: {l.equipe_nome}</p>
+            {l.resumo && <p className="mt-2 text-sm text-gray-800">{l.resumo}</p>}
+          </div>
+        ))}
+      </div>
+      {linhas.length > POR_PAGINA_EQUIPE && (
+        <div className="mt-4 flex items-center justify-center gap-3">
+          <button className={btnSecCls} disabled={pagina === 0} onClick={() => setPagina(pagina - 1)}>Anterior</button>
+          <span className="text-sm text-gray-600">Página {pagina + 1} de {paginas}</span>
+          <button className={btnSecCls} disabled={pagina + 1 >= paginas} onClick={() => setPagina(pagina + 1)}>Próxima</button>
+        </div>
+      )}
     </div>
   );
 }
 
 // ===== AdminPanel.tsx =====
-type Aba = 'atendimentos' | 'locais' | 'aplicadores' | 'criancas' | 'atribuicoes';
+type Aba = 'atendimentos' | 'locais' | 'aplicadores' | 'criancas' | 'atribuicoes' | 'equipes';
 
 function AdminPanel({ perfil }: { perfil: Perfil }) {
   const leitura = perfil.papel !== 'admin' && perfil.papel !== 'aplicador';
@@ -727,6 +818,7 @@ function AdminPanel({ perfil }: { perfil: Perfil }) {
         { id: 'aplicadores', nome: 'Aplicadores' },
         { id: 'criancas', nome: 'Aprendentes e locais' },
         { id: 'atribuicoes', nome: 'Atribuições' },
+        { id: 'equipes', nome: 'Equipes' },
       ];
   const [aba, setAba] = useState<Aba>('atendimentos');
   useEffect(() => { contarPendentes(); }, [contarPendentes, aba]);
@@ -746,6 +838,7 @@ function AdminPanel({ perfil }: { perfil: Perfil }) {
       {aba === 'aplicadores' && <AbaAplicadores meuId={perfil.id} />}
       {aba === 'criancas' && <AbaCriancas />}
       {aba === 'atribuicoes' && <AbaAtribuicoes />}
+      {aba === 'equipes' && <AbaEquipes />}
     </div>
   );
 }
@@ -791,6 +884,8 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
   const [fDe, setFDe] = useState('');
   const [fAte, setFAte] = useState('');
   const [fStatus, setFStatus] = useState('');
+  const [fEquipe, setFEquipe] = useState('');
+  const [equipesF, setEquipesF] = useState<(EquipeLinha & { membros: string[] })[]>([]);
   const [aplicadores, setAplicadores] = useState<Opcao[]>([]);
   const [criancas, setCriancas] = useState<Opcao[]>([]);
   const [ed, setEd] = useState<Edicao | null>(null);
@@ -805,6 +900,17 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
         .map((x) => ({ id: x.id, nome: `${x.nome} (${NOME_PAPEL[x.papel]})` }))));
     supabase.from('aplicador_criancas').select('id, nome').order('nome')
       .then(({ data }) => setCriancas((data ?? []) as Opcao[]));
+    // Equipes para o filtro (todos os integrantes de cada equipe)
+    Promise.all([
+      supabase.from('aplicador_equipes').select('id, nome, crianca_id, supervisor_id, coordenador_id').order('nome'),
+      supabase.from('aplicador_equipe_aplicadores').select('equipe_id, aplicador_id'),
+    ]).then(([e, m]) => {
+      const mm = (m.data ?? []) as MembroLinha[];
+      setEquipesF(((e.data ?? []) as EquipeLinha[]).map((x) => ({
+        ...x,
+        membros: [x.supervisor_id, ...(x.coordenador_id ? [x.coordenador_id] : []), ...mm.filter((y) => y.equipe_id === x.id).map((y) => y.aplicador_id)],
+      })));
+    });
   }, []);
 
   const montar = useCallback(() => {
@@ -812,10 +918,12 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
     if (fAplicador) q = q.eq('aplicador_id', fAplicador);
     if (fCrianca) q = q.eq('crianca_id', fCrianca);
     if (fStatus) q = q.eq('status', fStatus);
+    const eq = equipesF.find((x) => String(x.id) === fEquipe);
+    if (eq) q = q.eq('crianca_id', eq.crianca_id).in('aplicador_id', eq.membros);
     if (fDe) q = q.gte('checkin_em', new Date(fDe + 'T00:00:00').toISOString());
     if (fAte) q = q.lte('checkin_em', new Date(fAte + 'T23:59:59').toISOString());
     return q.order('checkin_em', { ascending: false });
-  }, [fAplicador, fCrianca, fStatus, fDe, fAte]);
+  }, [fAplicador, fCrianca, fStatus, fDe, fAte, fEquipe, equipesF]);
 
   const carregar = useCallback(async () => {
     const { data, count, error } = await montar().range(pagina * POR_PAGINA, pagina * POR_PAGINA + POR_PAGINA - 1);
@@ -896,7 +1004,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
 
   return (
     <div className="space-y-4">
-      <div className={`${cardCls} grid gap-3 sm:grid-cols-2 lg:grid-cols-5`}>
+      <div className={`${cardCls} grid gap-3 sm:grid-cols-2 lg:grid-cols-3`}>
         <div>
           <label className={labelCls} htmlFor="f-ap">Profissional</label>
           <select id="f-ap" className={inputCls} value={fAplicador} onChange={(e) => { setPagina(0); setFAplicador(e.target.value); }}>
@@ -926,6 +1034,13 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
             <option value="finalizado">Validado</option>
             <option value="revisar">Revisar</option>
             <option value="em_andamento">Em andamento</option>
+          </select>
+        </div>
+        <div>
+          <label className={labelCls} htmlFor="f-eq">Equipe</label>
+          <select id="f-eq" className={inputCls} value={fEquipe} onChange={(e) => { setPagina(0); setFEquipe(e.target.value); }}>
+            <option value="">Todas</option>
+            {equipesF.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
           </select>
         </div>
       </div>
@@ -1393,6 +1508,178 @@ function AbaCriancas() {
         </div>
       </form>
 
+    </div>
+  );
+}
+
+/* ====================== EQUIPES ====================== */
+interface EquipeLinha { id: number; nome: string; crianca_id: number; supervisor_id: string; coordenador_id: string | null }
+interface MembroLinha { equipe_id: number; aplicador_id: string }
+interface UsuarioCurto { id: string; nome: string; papel: Papel; ativo: boolean }
+
+function AbaEquipes() {
+  const [equipes, setEquipes] = useState<EquipeLinha[]>([]);
+  const [membros, setMembros] = useState<MembroLinha[]>([]);
+  const [usuarios, setUsuarios] = useState<UsuarioCurto[]>([]);
+  const [criancas, setCriancas] = useState<Opcao[]>([]);
+  const [nome, setNome] = useState('');
+  const [crianca, setCrianca] = useState('');
+  const [sup, setSup] = useState('');
+  const [coord, setCoord] = useState('');
+  const [aps, setAps] = useState<string[]>([]);
+  const [addAp, setAddAp] = useState<Record<number, string>>({});
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const carregar = useCallback(async () => {
+    const [e, m, u, c] = await Promise.all([
+      supabase.from('aplicador_equipes').select('id, nome, crianca_id, supervisor_id, coordenador_id').order('nome'),
+      supabase.from('aplicador_equipe_aplicadores').select('equipe_id, aplicador_id'),
+      supabase.from('aplicador_usuarios').select('id, nome, papel, ativo').order('nome'),
+      supabase.from('aplicador_criancas').select('id, nome').order('nome'),
+    ]);
+    const falha = [e, m, u, c].find((r) => r.error);
+    if (falha?.error) setMsg('Não foi possível carregar as equipes: ' + falha.error.message);
+    setEquipes((e.data ?? []) as EquipeLinha[]);
+    setMembros((m.data ?? []) as MembroLinha[]);
+    setUsuarios((u.data ?? []) as UsuarioCurto[]);
+    setCriancas((c.data ?? []) as Opcao[]);
+  }, []);
+  useEffect(() => { carregar(); }, [carregar]);
+
+  const nomeDe = (id: string | null) => usuarios.find((x) => x.id === id)?.nome ?? '—';
+  const ativosDo = (papel: Papel) => usuarios.filter((x) => x.papel === papel && x.ativo);
+
+  async function criar(e: FormEvent) {
+    e.preventDefault();
+    setMsg('');
+    if (nome.trim().length < 2) { setMsg('Dê um nome para a equipe.'); return; }
+    if (!crianca || !sup) { setMsg('Escolha a aprendente e o supervisor.'); return; }
+    if (aps.length === 0) { setMsg('Escolha pelo menos um aplicador.'); return; }
+    setBusy(true);
+    const { data, error } = await supabase.from('aplicador_equipes').insert({
+      nome: nome.trim(), crianca_id: Number(crianca), supervisor_id: sup, coordenador_id: coord || null,
+    }).select('id').single();
+    if (error || !data) { setBusy(false); setMsg('Não foi possível criar a equipe: ' + (error?.message ?? '')); return; }
+    const novoId = (data as { id: number }).id;
+    const r = await supabase.from('aplicador_equipe_aplicadores').insert(aps.map((a) => ({ equipe_id: novoId, aplicador_id: a })));
+    if (r.error) {
+      await supabase.from('aplicador_equipes').delete().eq('id', novoId);
+      setBusy(false); setMsg('Não foi possível adicionar os aplicadores: ' + r.error.message); return;
+    }
+    setBusy(false);
+    setMsg(`Equipe "${nome.trim()}" criada.`);
+    setNome(''); setCrianca(''); setSup(''); setCoord(''); setAps([]);
+    carregar();
+  }
+
+  async function removerEquipe(eq: EquipeLinha) {
+    if (!window.confirm(`Remover a equipe "${eq.nome}"? Os atendimentos não são apagados, só a equipe.`)) return;
+    const { error } = await supabase.from('aplicador_equipes').delete().eq('id', eq.id);
+    setMsg(error ? 'Não foi possível remover: ' + error.message : 'Equipe removida.');
+    carregar();
+  }
+
+  async function incluirAplicador(eq: EquipeLinha) {
+    const id = addAp[eq.id];
+    if (!id) return;
+    const { error } = await supabase.from('aplicador_equipe_aplicadores').insert({ equipe_id: eq.id, aplicador_id: id });
+    setMsg(error ? 'Não foi possível incluir: ' + error.message : 'Aplicador incluído na equipe.');
+    setAddAp({ ...addAp, [eq.id]: '' });
+    carregar();
+  }
+
+  async function tirarAplicador(eq: EquipeLinha, aplicadorId: string) {
+    const doTime = membros.filter((m) => m.equipe_id === eq.id);
+    if (doTime.length <= 1) { setMsg('A equipe precisa de pelo menos um aplicador.'); return; }
+    const { error } = await supabase.from('aplicador_equipe_aplicadores').delete().eq('equipe_id', eq.id).eq('aplicador_id', aplicadorId);
+    setMsg(error ? 'Não foi possível tirar: ' + error.message : 'Aplicador retirado da equipe.');
+    carregar();
+  }
+
+  return (
+    <div className="space-y-4">
+      {msg && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{msg}</p>}
+
+      <form onSubmit={criar} className={`${cardCls} space-y-4`}>
+        <div>
+          <h2 className="text-lg font-bold text-gray-900">Nova equipe</h2>
+          <p className="text-sm text-gray-500">Cada equipe cuida de uma aprendente. O supervisor vê os resumos do coordenador e dos aplicadores; o coordenador vê os dos aplicadores.</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div><label className={labelCls} htmlFor="eq-nome">Nome da equipe</label>
+            <input id="eq-nome" className={inputCls} maxLength={80} value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Caso Ana – manhã" /></div>
+          <div><label className={labelCls} htmlFor="eq-cr">Aprendente</label>
+            <select id="eq-cr" className={inputCls} value={crianca} onChange={(e) => setCrianca(e.target.value)}>
+              <option value="">Selecione</option>
+              {criancas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
+            </select></div>
+          <div><label className={labelCls} htmlFor="eq-sup">Supervisor</label>
+            <select id="eq-sup" className={inputCls} value={sup} onChange={(e) => setSup(e.target.value)}>
+              <option value="">Selecione</option>
+              {ativosDo('supervisor').map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+            </select></div>
+          <div><label className={labelCls} htmlFor="eq-coord">Coordenador</label>
+            <select id="eq-coord" className={inputCls} value={coord} onChange={(e) => setCoord(e.target.value)}>
+              <option value="">Sem coordenador</option>
+              {ativosDo('coordenador').map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+            </select></div>
+        </div>
+        <fieldset>
+          <legend className={labelCls}>Aplicadores (um ou mais)</legend>
+          {ativosDo('aplicador').length === 0 && <p className="text-sm text-gray-500">Nenhum aplicador ativo cadastrado.</p>}
+          <div className="flex flex-wrap gap-2">
+            {ativosDo('aplicador').map((u) => {
+              const marcado = aps.includes(u.id);
+              return (
+                <label key={u.id} className={`cursor-pointer rounded-full px-3 py-1.5 text-sm font-medium transition ${marcado ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 ring-1 ring-gray-200 hover:bg-amber-50'}`}>
+                  <input type="checkbox" className="sr-only" checked={marcado}
+                    onChange={() => setAps(marcado ? aps.filter((x) => x !== u.id) : [...aps, u.id])} />
+                  {u.nome}
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+        <button type="submit" className={btnCls} disabled={busy}>{busy ? 'Criando…' : 'Criar equipe'}</button>
+      </form>
+
+      <div className={cardCls}>
+        <h2 className="mb-2 text-lg font-bold text-gray-900">Equipes</h2>
+        {equipes.length === 0 && <p className="text-sm text-gray-500">Nenhuma equipe criada ainda.</p>}
+        {equipes.map((eq) => {
+          const doTime = membros.filter((m) => m.equipe_id === eq.id);
+          const livres = ativosDo('aplicador').filter((u) => !doTime.some((m) => m.aplicador_id === u.id));
+          return (
+            <div key={eq.id} className="border-t border-gray-100 py-4 first:border-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold text-gray-900">{eq.nome} <span className="font-normal text-gray-500">· {criancas.find((c) => Number(c.id) === eq.crianca_id)?.nome ?? 'Aprendente'}</span></p>
+                <button className="text-sm text-red-600 underline" onClick={() => removerEquipe(eq)}>Remover equipe</button>
+              </div>
+              <p className="mt-1 text-sm text-gray-600">Supervisor: {nomeDe(eq.supervisor_id)} · Coordenador: {eq.coordenador_id ? nomeDe(eq.coordenador_id) : 'nenhum'}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {doTime.map((m) => (
+                  <span key={m.aplicador_id} className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-sm text-gray-800 ring-1 ring-amber-200">
+                    {nomeDe(m.aplicador_id)}
+                    <button type="button" className="ml-1 text-gray-500 hover:text-red-600" aria-label={`Tirar ${nomeDe(m.aplicador_id)} da equipe`}
+                      onClick={() => tirarAplicador(eq, m.aplicador_id)}>×</button>
+                  </span>
+                ))}
+                {livres.length > 0 && (
+                  <span className="inline-flex items-center gap-2">
+                    <select aria-label="Incluir aplicador" className={inputCls + ' !w-auto !py-1.5'} value={addAp[eq.id] ?? ''}
+                      onChange={(e) => setAddAp({ ...addAp, [eq.id]: e.target.value })}>
+                      <option value="">+ aplicador</option>
+                      {livres.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+                    </select>
+                    {addAp[eq.id] && <button type="button" className={btnSecCls + ' !py-1.5'} onClick={() => incluirAplicador(eq)}>Incluir</button>}
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
