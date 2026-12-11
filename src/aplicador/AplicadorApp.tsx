@@ -1356,8 +1356,19 @@ function AbaAplicadores({ meuId }: { meuId: string }) {
   }
 
   async function atualizar(id: string, campos: Partial<Pick<Usuario, 'papel' | 'ativo'>>) {
-    const { error } = await supabase.from('aplicador_usuarios').update(campos).eq('id', id);
-    if (error) setMsg(error.message);
+    setMsg('');
+    // .select() devolve a linha alterada: se vier vazio, o banco recusou em silêncio
+    const { data, error } = await supabase.from('aplicador_usuarios').update(campos).eq('id', id).select('id, nome, papel, ativo');
+    const nome = lista.find((u) => u.id === id)?.nome ?? 'a pessoa';
+    if (error) {
+      setMsg(explicarErro(`alterar ${nome}`, error));
+    } else if (!data || data.length === 0) {
+      setMsg(`A alteração de ${nome} não foi salva: o banco não permitiu. Me mande esta mensagem para eu verificar.`);
+    } else if (campos.papel) {
+      setMsg(`${nome} agora é ${NOME_PAPEL[campos.papel]}. Peça para a pessoa sair do app e entrar de novo para ver a mudança.`);
+    } else if (campos.ativo !== undefined) {
+      setMsg(`${nome} agora está ${campos.ativo ? 'ativo(a)' : 'inativo(a)'}.`);
+    }
     carregar();
   }
 
@@ -1388,6 +1399,7 @@ function AbaAplicadores({ meuId }: { meuId: string }) {
       <div className={cardCls}>
         <h2 className="mb-2 text-lg font-bold text-gray-900">Pessoas com acesso</h2>
         <AvisoErro texto={erroCarga} onTentar={carregar} />
+        {msg && <p role="status" className="mb-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{msg}</p>}
         {lista.map((u) => (
           <div key={u.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 py-3 first:border-0">
             <div>
