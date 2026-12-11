@@ -356,6 +356,9 @@ function AplicadorLogin() {
   );
 }
 
+// Tipos de lugar para o check-in em local novo (um toque, sem digitar endereço)
+const TIPOS_LOCAL = ['Casa', 'Escola', 'Clínica', 'Parque', 'Praça', 'Shopping', 'Outro'];
+
 // ===== FavoTempo (cronômetro em forma de favo) =====
 // O favo vai "enchendo de mel" ao longo de 1 hora de atendimento.
 function FavoTempo({ segundos }: { segundos: number }) {
@@ -432,6 +435,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   const [nCrianca, setNCrianca] = useState('');
   const [nDesc, setNDesc] = useState('');
   const [nEnd, setNEnd] = useState('');
+  const [nObs, setNObs] = useState(''); // observação opcional do lugar novo
 
   const carregar = useCallback(async () => {
     const inicioDia = new Date();
@@ -533,7 +537,10 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       const caminho = await enviarFoto(foto, 'checkin');
       setInfo('Registrando chegada e enviando o local para aprovação…');
       const { error } = await supabase.rpc('aplicador_checkin_novo_local', {
-        p_crianca_id: Number(nCrianca), p_descricao: nDesc.trim(), p_endereco: nEnd.trim(),
+        // Ex.: "Casa – casa da avó". Endereço é opcional: o administrador confere pelo mapa e pode corrigir ao aprovar.
+        p_crianca_id: Number(nCrianca),
+        p_descricao: (nObs.trim() ? `${nDesc.trim()} – ${nObs.trim()}` : nDesc.trim()).slice(0, 80),
+        p_endereco: nEnd.trim().length >= 3 ? nEnd.trim() : 'Endereço não informado (ver localização no mapa)',
         p_lat: pos.lat, p_lng: pos.lng, p_prec: pos.prec, p_foto: caminho,
       });
       if (error) throw new Error(explicarErro('registrar no sistema', error));
@@ -542,6 +549,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       setNCrianca('');
       setNDesc('');
       setNEnd('');
+      setNObs('');
       await carregar();
     } catch (e) {
       setInfo('');
@@ -557,8 +565,8 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       setErro('Escolha a aprendente.');
       return;
     }
-    if (nDesc.trim().length < 2 || nEnd.trim().length < 3) {
-      setErro('Preencha a descrição do local (ex.: Casa, Colégio X) e o endereço.');
+    if (nDesc.trim().length < 2) {
+      setErro('Toque no tipo de lugar (Casa, Escola, Parque…).');
       return;
     }
     setErro('');
@@ -672,7 +680,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
 
                       {!formAberto ? (
                         <button type="button"
-                          onClick={() => { setErro(''); setInfo(''); setLocalSel(null); setNCrianca(String(c.id)); setNDesc(''); setNEnd(''); setNovoAberto(true); }}
+                          onClick={() => { setErro(''); setInfo(''); setLocalSel(null); setNCrianca(String(c.id)); setNDesc(''); setNEnd(''); setNObs(''); setNovoAberto(true); }}
                           className="w-full rounded-xl border-2 border-dashed border-amber-300 bg-white px-3 py-2.5 text-left text-sm font-medium text-amber-900 transition hover:border-amber-400 hover:bg-amber-50">
                           + {locaisDela.length === 0 ? 'Cadastrar o local onde estou' : 'Estou em outro lugar (casa, praça, shopping…)'}
                         </button>
@@ -681,13 +689,22 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                           <p className="text-sm text-gray-600">
                             Sua localização atual e a selfie vão para o administrador aprovar este local. O atendimento já começa normalmente.
                           </p>
+                          <fieldset>
+                            <legend className={labelCls}>Que lugar é este?</legend>
+                            <div className="flex flex-wrap gap-2">
+                              {TIPOS_LOCAL.map((t) => (
+                                <button key={t} type="button" onClick={() => setNDesc(t)}
+                                  className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition ${nDesc === t ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 ring-1 ring-gray-200 hover:bg-amber-50'}`}>
+                                  {t}
+                                </button>
+                              ))}
+                            </div>
+                          </fieldset>
                           <div>
-                            <label htmlFor={`n-desc-${c.id}`} className={labelCls}>Que lugar é este?</label>
-                            <input id={`n-desc-${c.id}`} maxLength={80} className={inputCls} value={nDesc} onChange={(e) => setNDesc(e.target.value)} placeholder="Casa, Praça X, Shopping Y…" />
-                          </div>
-                          <div>
-                            <label htmlFor={`n-end-${c.id}`} className={labelCls}>Endereço</label>
-                            <input id={`n-end-${c.id}`} maxLength={200} className={inputCls} value={nEnd} onChange={(e) => setNEnd(e.target.value)} placeholder="Rua, número, bairro" />
+                            <label htmlFor={`n-obs-${c.id}`} className={labelCls}>Observação (opcional)</label>
+                            <input id={`n-obs-${c.id}`} maxLength={60} className={inputCls} value={nObs} onChange={(e) => setNObs(e.target.value)}
+                              placeholder="Ex.: casa da avó, Escola Sol, Praça da Matriz" />
+                            <p className="mt-1 text-xs text-gray-500">Não precisa saber o endereço: a localização do celular vai junto para o administrador ver no mapa.</p>
                           </div>
                           <div className="flex gap-2">
                             <button type="button" className={`${btnCls} flex-1`} onClick={pedirCheckinNovo}>Cheguei a este lugar</button>
