@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import type { Session } from '@supabase/supabase-js';
 
@@ -234,6 +234,138 @@ function Camera({ titulo, onCapturar, onCancelar }: Props) {
   );
 }
 
+// ===== Termo de Uso e Política de Privacidade =====
+// >>> PREENCHA AQUI os dados da empresa e os prazos. Ao mudar o texto do termo, aumente TERMO_VERSAO
+// para que todos vejam e aceitem de novo.
+const TERMO_VERSAO = '1';
+const EMPRESA = {
+  razaoSocial: '[razão social]',
+  cnpj: '55.945.950/0001-48',
+  email: '[e-mail de contato]',
+  prazoAtendimentos: '[prazo, ex.: 5 anos após o fim do acompanhamento]',
+  prazoFotos: '[prazo, ex.: 12 meses]',
+  atualizadoEm: '12/12/2026',
+};
+
+// O aceite fica guardado só neste aparelho/navegador (não vai para o banco)
+function chaveTermo(uid: string) { return `beehave-termo-v${TERMO_VERSAO}-${uid}`; }
+function termoAceito(uid: string): boolean {
+  try { return localStorage.getItem(chaveTermo(uid)) === 'sim'; } catch { return false; }
+}
+function marcarTermoAceito(uid: string) {
+  try { localStorage.setItem(chaveTermo(uid), 'sim'); } catch { /* navegador sem armazenamento: pede de novo na próxima vez */ }
+}
+
+function SecaoTermo({ titulo, children }: { titulo: string; children: ReactNode }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="font-bold text-gray-900">{titulo}</h3>
+      <div className="space-y-2 text-sm leading-relaxed text-gray-700">{children}</div>
+    </section>
+  );
+}
+
+function TextoTermo() {
+  return (
+    <div className="space-y-5">
+      <p className="text-xs text-gray-500">Última atualização: {EMPRESA.atualizadoEm}</p>
+      <SecaoTermo titulo="1. Quem somos">
+        <p>Este aplicativo é da <strong>Beehave – Soluções Comportamentais</strong> ({EMPRESA.razaoSocial}, CNPJ {EMPRESA.cnpj}). Ele é usado só pela equipe da Beehave (administradores, supervisores, coordenadores, aplicadores e psicólogos) para registrar e acompanhar os atendimentos. Contato sobre privacidade: <strong>{EMPRESA.email}</strong>.</p>
+      </SecaoTermo>
+      <SecaoTermo titulo="2. Termo de uso: regras para quem usa o app">
+        <p>Este aplicativo é <strong>de uso exclusivo para o trabalho na Beehave</strong>. Ele só pode ser usado para registrar e acompanhar atendimentos da empresa, nunca para fins pessoais ou de outras empresas. Ao entrar no app, você concorda em:</p>
+        <ul className="list-disc space-y-1 pl-5">
+          <li><strong>Usar só a sua conta</strong> e não passar sua senha para ninguém.</li>
+          <li><strong>Fazer a chegada e a saída no local real do atendimento</strong>, no momento em que ele começa e termina, sem usar aplicativos que alterem a localização.</li>
+          <li><strong>Nunca fotografar a criança ou o aprendente.</strong> A selfie é só de você, para confirmar sua presença.</li>
+          <li><strong>Escrever os resumos de forma profissional e respeitosa</strong>, só com o que for necessário para o acompanhamento.</li>
+          <li><strong>Manter sigilo</strong> sobre tudo o que vir no app. Não copiar, imprimir, fotografar a tela nem repassar dados de aprendentes ou colegas.</li>
+          <li><strong>Avisar o administrador</strong> se perder o celular ou desconfiar que alguém acessou sua conta.</li>
+        </ul>
+        <p>A Beehave pode desativar uma conta que descumpra essas regras ou quando a pessoa deixar a equipe.</p>
+      </SecaoTermo>
+      <SecaoTermo titulo="3. Quais dados o app guarda">
+        <p><strong>Sobre você, profissional:</strong> nome, e-mail e função na equipe; selfie na chegada e na saída de cada atendimento; localização (GPS) <strong>somente no momento da chegada e da saída</strong>, sem acompanhar você em outros momentos; data, hora e duração dos atendimentos; os resumos que você escreve; e registros de ações no sistema, como alterações e exportações feitas pelo administrador.</p>
+        <p><strong>Sobre os aprendentes:</strong> nome ou iniciais; locais de atendimento (tipo de lugar, endereço e localização no mapa); e resumos das sessões, que podem conter informações sobre saúde e comportamento. <strong>O app não guarda fotos de crianças ou aprendentes.</strong></p>
+      </SecaoTermo>
+      <SecaoTermo titulo="3.1 Sobre as fotos de chegada e saída (selfies)">
+        <ul className="list-disc space-y-1 pl-5">
+          <li>A selfie é tirada <strong>só do profissional</strong>, no momento da chegada e da saída.</li>
+          <li>Ela serve <strong>apenas para confirmar que você estava presente no atendimento</strong>, e não é usada para nenhuma outra finalidade.</li>
+          <li><strong>Nunca se fotografa a criança ou o aprendente.</strong> Se alguém aparecer na foto sem querer, avise o administrador para que ela seja apagada.</li>
+          <li>As fotos ficam em área privada e só podem ser vistas pelo administrador, por links que expiram em poucos minutos.</li>
+          <li>Elas são apagadas depois de {EMPRESA.prazoFotos}.</li>
+        </ul>
+      </SecaoTermo>
+      <SecaoTermo titulo="4. Para que usamos esses dados">
+        <ul className="list-disc space-y-1 pl-5">
+          <li>Confirmar que o atendimento aconteceu, no local e no horário certos.</li>
+          <li>Organizar as equipes e as agendas de cada caso.</li>
+          <li>Permitir a supervisão clínica: o supervisor acompanha o coordenador e os aplicadores, e o coordenador acompanha os aplicadores.</li>
+          <li>Prestar contas às famílias e cumprir obrigações legais e contratuais.</li>
+        </ul>
+        <p>Os dados não são usados para nenhuma outra finalidade, como publicidade.</p>
+      </SecaoTermo>
+      <SecaoTermo titulo="5. Quem pode ver">
+        <ul className="list-disc space-y-1 pl-5">
+          <li><strong>Aplicador:</strong> só os próprios atendimentos.</li>
+          <li><strong>Coordenador:</strong> os próprios e os dos aplicadores das equipes dele.</li>
+          <li><strong>Supervisor:</strong> os próprios e os do coordenador e dos aplicadores das equipes dele.</li>
+          <li><strong>Administrador:</strong> todos, para gestão e revisão.</li>
+        </ul>
+      </SecaoTermo>
+      <SecaoTermo titulo="6. Base legal e consentimento">
+        <p>Os dados dos profissionais são tratados para cumprir o contrato de trabalho ou de prestação de serviço com a Beehave e para garantir a segurança do atendimento. Os dados dos aprendentes são tratados com o <strong>consentimento do responsável legal</strong>, dado no contrato de serviço com a Beehave, e sempre no melhor interesse da criança ou do adolescente.</p>
+      </SecaoTermo>
+      <SecaoTermo titulo="7. Onde os dados ficam e com quem são compartilhados">
+        <p>Os dados ficam em servidores de um serviço de nuvem contratado pela Beehave, com acesso protegido por senha e regras de permissão. <strong>A Beehave não vende nem repassa esses dados.</strong> O compartilhamento só acontece com os prestadores de tecnologia necessários para o app funcionar, ou quando exigido por lei ou por ordem de autoridade.</p>
+      </SecaoTermo>
+      <SecaoTermo titulo="8. Por quanto tempo guardamos">
+        <p>Atendimentos e resumos: {EMPRESA.prazoAtendimentos}. Selfies: {EMPRESA.prazoFotos}. Depois disso, os dados são apagados ou anonimizados, a não ser que a lei exija guardar por mais tempo.</p>
+      </SecaoTermo>
+      <SecaoTermo titulo="9. Seus direitos">
+        <p>Pela Lei Geral de Proteção de Dados (Lei nº 13.709/2018), você, ou o responsável pelo aprendente, pode pedir a qualquer momento a confirmação de que tratamos seus dados e o acesso a eles, a correção de dados errados, a eliminação de dados desnecessários e informações sobre com quem eles foram compartilhados. Para isso, escreva para <strong>{EMPRESA.email}</strong>. Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).</p>
+      </SecaoTermo>
+      <SecaoTermo titulo="10. Mudanças neste termo">
+        <p>Este termo pode ser atualizado. Quando isso acontecer, a nova versão aparece aqui, com a data atualizada, e será pedido um novo aceite.</p>
+      </SecaoTermo>
+    </div>
+  );
+}
+
+// Janela com o termo. Com onAceitar: pede o aceite (primeiro acesso). Sem: só leitura.
+function JanelaTermo({ onFechar, onAceitar }: { onFechar: () => void; onAceitar?: () => void }) {
+  const [marcado, setMarcado] = useState(false);
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="termo-titulo">
+      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
+        <div className="relative border-b border-gray-100 px-6 pb-4 pt-6">
+          <div className="absolute inset-x-0 top-0 h-1.5" style={{ backgroundColor: AMARELO_MARCA }} />
+          <h2 id="termo-titulo" className="text-lg font-bold text-gray-900">Termo de Uso e Política de Privacidade</h2>
+          {onAceitar && <p className="mt-1 text-sm text-gray-500">Antes de continuar, leia e aceite o termo de uso do app da Beehave.</p>}
+        </div>
+        <div className="overflow-y-auto px-6 py-5"><TextoTermo /></div>
+        <div className="space-y-3 border-t border-gray-100 px-6 py-4">
+          {onAceitar ? (
+            <>
+              <label className="flex cursor-pointer items-start gap-3 text-sm text-gray-800">
+                <input type="checkbox" className="mt-0.5 h-5 w-5 accent-gray-900" checked={marcado} onChange={(e) => setMarcado(e.target.checked)} />
+                Li e aceito o Termo de Uso e a Política de Privacidade.
+              </label>
+              <div className="flex gap-2">
+                <button type="button" className={`${btnCls} flex-1`} disabled={!marcado} onClick={onAceitar}>Continuar</button>
+                <button type="button" className={btnSecCls} onClick={onFechar}>Não aceito (sair)</button>
+              </div>
+            </>
+          ) : (
+            <button type="button" className={`${btnSecCls} w-full`} onClick={onFechar}>Fechar</button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ===== AplicadorLogin.tsx =====
 // Imagens da marca: coloque os dois arquivos na pasta "public" do projeto.
 const ICONE_ABELHA = '/beehave-icone.png'; // círculo com a abelha
@@ -254,6 +386,7 @@ const ANIMACOES_LOGIN = `
 `;
 
 function AplicadorLogin() {
+  const [verTermo, setVerTermo] = useState(false);
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [verSenha, setVerSenha] = useState(false);
@@ -342,6 +475,10 @@ function AplicadorLogin() {
 
           <p className="text-center text-xs text-gray-500">
             Esqueceu a senha? Peça ao administrador da Beehave para redefinir.
+            <br />
+            <button type="button" onClick={() => setVerTermo(true)} className="mt-2 font-medium text-gray-600 underline underline-offset-2 hover:text-gray-900">
+              Termo de Uso e Política de Privacidade
+            </button>
           </p>
         </form>
       </div>
@@ -352,6 +489,8 @@ function AplicadorLogin() {
           &larr; Voltar ao site
         </a>
       </p>
+
+      {verTermo && <JanelaTermo onFechar={() => setVerTermo(false)} />}
     </div>
   );
 }
@@ -415,6 +554,7 @@ interface Feito {
   duracao_min: number | null;
   status: string;
   resumo: string | null;
+  checkout_no_local: boolean | null;
   aplicador_locais: { descricao: string; status: string; aplicador_criancas: { nome: string } | null } | null;
 }
 
@@ -456,7 +596,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
         .maybeSingle(),
       supabase
         .from('aplicador_atendimentos')
-        .select('id, checkin_em, checkout_em, duracao_min, status, resumo, aplicador_locais(descricao, status, aplicador_criancas(nome))')
+        .select('id, checkin_em, checkout_em, duracao_min, status, resumo, checkout_no_local, aplicador_locais(descricao, status, aplicador_criancas(nome))')
         .eq('aplicador_id', perfil.id)
         .neq('status', 'em_andamento')
         .gte('checkin_em', inicioDia.toISOString())
@@ -643,6 +783,9 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
             </p>
           )}
           <FavoTempo segundos={segundos} />
+          <p className="mb-3 rounded-xl bg-sky-50 p-3 text-xs text-sky-900">
+            Pode finalizar onde o atendimento terminar, mesmo que seja em outro lugar (ex.: começou na escola e terminou em casa). O app registra onde você terminou.
+          </p>
           <label htmlFor="resumo" className="mb-1 block text-sm font-medium text-gray-700">Resumo da sessão (3 a 4 linhas)</label>
           <textarea id="resumo" rows={5} maxLength={400} value={resumo} onChange={(e) => setResumo(e.target.value)}
             placeholder="O que foi trabalhado e como a aprendente respondeu."
@@ -747,6 +890,9 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                 </span>
               </div>
               <p className="text-sm text-gray-500">{fmtDataHora(f.checkin_em)} até {fmtDataHora(f.checkout_em)} ({f.duracao_min} min)</p>
+              {f.checkout_no_local === false && (
+                <p className="mt-1 inline-block rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-200">Terminou em outro local</p>
+              )}
               {f.aplicador_locais?.status === 'pendente' && (
                 <p className="text-xs text-amber-800">Local aguardando aprovação do administrador.</p>
               )}
@@ -1142,8 +1288,13 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
           </p>
           <p className="text-xs text-gray-500">
             Chegada: {l.checkin_no_local ? 'no local' : 'fora do local'}{l.checkin_dist_m !== null && ` (${Math.round(l.checkin_dist_m)} m)`} ·
-            Saída: {l.checkout_no_local === null ? '—' : l.checkout_no_local ? 'no local' : 'fora do local'}{l.checkout_dist_m !== null && ` (${Math.round(l.checkout_dist_m)} m)`}
+            Saída: {l.checkout_no_local === null ? '—' : l.checkout_no_local ? 'no local' : 'em outro local'}{l.checkout_dist_m !== null && ` (${Math.round(l.checkout_dist_m)} m do local de chegada)`}
           </p>
+          {l.checkout_no_local === false && (
+            <p className="mt-1 inline-block rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-200">
+              Começou em {l.aplicador_locais?.descricao ?? 'um local'} e terminou em outro local
+            </p>
+          )}
           {l.aplicador_locais?.status === 'pendente' && (
             <p className="mt-1 text-xs font-semibold text-amber-800">Local novo aguardando sua aprovação (aba Locais pendentes).</p>
           )}
@@ -1874,6 +2025,9 @@ export default function AplicadorApp() {
   const [carregando, setCarregando] = useState(true);
   const [erroPerfil, setErroPerfil] = useState('');
   const [tentativaPerfil, setTentativaPerfil] = useState(0);
+  // Aceite do termo: guardado só neste aparelho (sem banco de dados)
+  const [termoOk, setTermoOk] = useState(true);
+  useEffect(() => { if (perfil) setTermoOk(termoAceito(perfil.id)); }, [perfil]);
 
   useEffect(() => {
     if (!supabaseConfigurado) {
@@ -1966,9 +2120,19 @@ export default function AplicadorApp() {
           </div>
           <button className={btnSecCls} onClick={() => supabase.auth.signOut()}>Sair</button>
         </header>
-        <div className="bh-entrar">
-          {perfil.papel === 'admin' ? <AdminPanel perfil={perfil} /> : <CheckinPanel perfil={perfil} />}
-        </div>
+        {termoOk && (
+          <div className="bh-entrar">
+            {perfil.papel === 'admin' ? <AdminPanel perfil={perfil} /> : <CheckinPanel perfil={perfil} />}
+          </div>
+        )}
+
+        {/* Primeiro acesso neste aparelho: pede o aceite do termo */}
+        {!termoOk && (
+          <JanelaTermo
+            onAceitar={() => { marcarTermoAceito(perfil.id); setTermoOk(true); }}
+            onFechar={() => supabase.auth.signOut()}
+          />
+        )}
       </>
     );
   }
