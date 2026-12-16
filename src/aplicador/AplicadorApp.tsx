@@ -554,7 +554,8 @@ function distanciaM(a: { lat: number; lng: number }, b: { lat: number; lng: numb
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-function MapaEndereco({ inicio, onPonto }: { inicio: { lat: number; lng: number }; onPonto: (p: { lat: number; lng: number }) => void }) {
+function MapaEndereco({ inicio, onPonto }: { inicio: { lat: number; lng: number; prec?: number }; onPonto: (p: { lat: number; lng: number }) => void }) {
+  const mapaRef = useRef<LeafletGlobal>(null);
   const divRef = useRef<HTMLDivElement>(null);
   const [falhou, setFalhou] = useState(false);
   const [longe, setLonge] = useState(false);
@@ -567,6 +568,12 @@ function MapaEndereco({ inicio, onPonto }: { inicio: { lat: number; lng: number 
       if (!vivo || !divRef.current) return;
       mapa = L.map(divRef.current, { zoomControl: false, attributionControl: true }).setView([inicio.lat, inicio.lng], 18);
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
+      mapaRef.current = mapa;
+      // Ponto azul: onde a pessoa está agora (referência), com a margem de erro do GPS
+      if (inicio.prec && inicio.prec < 300) {
+        L.circle([inicio.lat, inicio.lng], { radius: inicio.prec, color: '#2563eb', weight: 1, fillColor: '#3b82f6', fillOpacity: 0.12, interactive: false }).addTo(mapa);
+      }
+      L.circleMarker([inicio.lat, inicio.lng], { radius: 7, color: '#ffffff', weight: 3, fillColor: '#2563eb', fillOpacity: 1, interactive: false }).addTo(mapa);
       mapa.on('moveend', () => {
         const c = mapa.getCenter();
         const p = { lat: c.lat, lng: c.lng };
@@ -576,7 +583,7 @@ function MapaEndereco({ inicio, onPonto }: { inicio: { lat: number; lng: number 
         espera = setTimeout(() => onPonto(p), 700);
       });
     }).catch(() => { if (vivo) setFalhou(true); });
-    return () => { vivo = false; if (espera) clearTimeout(espera); if (mapa) mapa.remove(); };
+    return () => { vivo = false; if (espera) clearTimeout(espera); if (mapa) mapa.remove(); mapaRef.current = null; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inicio.lat, inicio.lng]);
 
@@ -590,8 +597,14 @@ function MapaEndereco({ inicio, onPonto }: { inicio: { lat: number; lng: number 
         <div className="pointer-events-none absolute left-1/2 top-1/2 z-[1000] -translate-x-1/2 -translate-y-full" aria-hidden="true">
           <svg width="34" height="44" viewBox="0 0 34 44"><path d="M17 43C17 43 32 27 32 16A15 15 0 1 0 2 16C2 27 17 43 17 43Z" fill="#1A1A1A" /><circle cx="17" cy="16" r="6" fill={AMARELO_MARCA} /></svg>
         </div>
+        {/* Botão para voltar o mapa para onde a pessoa está */}
+        <button type="button" aria-label="Centralizar na minha localização"
+          onClick={() => mapaRef.current?.setView([inicio.lat, inicio.lng], 18)}
+          className="absolute bottom-3 right-3 z-[1000] flex h-10 w-10 items-center justify-center rounded-full bg-white shadow-md ring-1 ring-black/10 hover:bg-gray-50">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2.2" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="#2563eb" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /><circle cx="12" cy="12" r="8" /></svg>
+        </button>
       </div>
-      <p className="text-xs text-gray-500">Arraste o mapa até o alfinete ficar em cima do lugar certo.</p>
+      <p className="text-xs text-gray-500">O ponto azul é onde você está. Arraste o mapa até o alfinete ficar em cima do lugar certo.</p>
       {longe && <p className="text-xs font-medium text-amber-800">O alfinete está a mais de 200 m de onde você está. Confira se é o lugar certo.</p>}
     </div>
   );
@@ -666,7 +679,7 @@ function useEnderecoGps() {
   const [bairro, setBairro] = useState('');
   const [cidade, setCidade] = useState('');
   const [status, setStatus] = useState<'' | 'buscando' | 'ok' | 'erro'>('');
-  const [inicio, setInicio] = useState<{ lat: number; lng: number } | null>(null);
+  const [inicio, setInicio] = useState<{ lat: number; lng: number; prec?: number } | null>(null);
   const [versao, setVersao] = useState(0);
 
   async function preencher(p: { lat: number; lng: number }) {
@@ -682,7 +695,7 @@ function useEnderecoGps() {
     setStatus('buscando');
     try {
       const pos = await obterPosicao();
-      setInicio({ lat: pos.lat, lng: pos.lng });
+      setInicio({ lat: pos.lat, lng: pos.lng, prec: pos.prec });
       setVersao((v) => v + 1);
       await preencher(pos);
     } catch { setStatus('erro'); }
@@ -758,7 +771,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   const [endBairro, setEndBairro] = useState('');
   const [endCidade, setEndCidade] = useState('');
   const [endStatus, setEndStatus] = useState<'' | 'buscando' | 'ok' | 'erro'>('');
-  const [mapaInicio, setMapaInicio] = useState<{ lat: number; lng: number } | null>(null);
+  const [mapaInicio, setMapaInicio] = useState<{ lat: number; lng: number; prec?: number } | null>(null);
   const [mapaVersao, setMapaVersao] = useState(0); // força recentralizar o mapa
 
   // Preenche rua/bairro/cidade a partir de um ponto. Não apaga o número que a pessoa já digitou.
@@ -779,7 +792,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
     setEndStatus('buscando');
     try {
       const pos = await obterPosicao();
-      setMapaInicio({ lat: pos.lat, lng: pos.lng });
+      setMapaInicio({ lat: pos.lat, lng: pos.lng, prec: pos.prec });
       setMapaVersao((v) => v + 1);
       await preencherEndereco(pos);
     } catch {
