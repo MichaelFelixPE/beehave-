@@ -606,6 +606,7 @@ function MapaEndereco({ inicio, onPonto }: { inicio: { lat: number; lng: number;
       mapa = L.map(divRef.current, { zoomControl: false, attributionControl: true }).setView([a.lat, a.lng], 18);
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
       mapaRef.current = mapa;
+      setTimeout(() => { if (vivo) mapa.invalidateSize(); }, 250);
       raioRef.current = L.circle([a.lat, a.lng], { radius: Math.min(a.prec ?? 30, 500), color: '#2563eb', weight: 1, fillColor: '#3b82f6', fillOpacity: 0.12, interactive: false }).addTo(mapa);
       pontoRef.current = L.circleMarker([a.lat, a.lng], { radius: 7, color: '#ffffff', weight: 3, fillColor: '#2563eb', fillOpacity: 1, interactive: false }).addTo(mapa);
       mapa.on('dragstart', () => { arrastouRef.current = true; });
@@ -639,7 +640,7 @@ function MapaEndereco({ inicio, onPonto }: { inicio: { lat: number; lng: number;
 
   return (
     <div className="space-y-1">
-      <div className="relative h-52 overflow-hidden rounded-xl ring-1 ring-gray-200">
+      <div className="relative isolate h-52 overflow-hidden rounded-xl ring-1 ring-gray-200">
         <div ref={divRef} className="h-full w-full" />
         {/* Alfinete-abelha fixo no centro: quem se mexe é o mapa. Sobe um pouco enquanto arrasta. */}
         <div className="pointer-events-none absolute left-1/2 top-1/2 z-[1000]" aria-hidden="true">
@@ -915,7 +916,18 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       // Aprendentes atribuídas a mim neste momento
       supabase.from('aplicador_atribuicoes').select('crianca_id').eq('aplicador_id', perfil.id),
     ]);
-    const falha = [l, c, p, s, f, a].find((r) => r.error);
+    // Se o banco ainda não tem o endereço da saída, busca a lista sem ele (o app não trava)
+    let feitosRes = f;
+    if (f.error && /checkout_endereco/.test(f.error.message)) {
+      feitosRes = await supabase
+        .from('aplicador_atendimentos')
+        .select('id, checkin_em, checkout_em, duracao_min, status, resumo, checkout_no_local, aplicador_locais(descricao, status, aplicador_criancas(nome))')
+        .eq('aplicador_id', perfil.id)
+        .neq('status', 'em_andamento')
+        .gte('checkin_em', inicioDia.toISOString())
+        .order('checkin_em', { ascending: false });
+    }
+    const falha = [l, c, p, s, feitosRes, a].find((r) => r.error);
     if (falha && falha.error) setErro(explicarErro('carregar seus atendimentos', falha.error));
     // Só mostra aprendentes (e locais delas) que continuam atribuídas a mim.
     // Se o administrador remover a atribuição, elas somem desta tela.
@@ -924,7 +936,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
     setCriancas(((c.data ?? []) as CriancaOpcao[]).filter((x) => minhas.has(x.id)));
     setPendentes(((p.data ?? []) as unknown as (Pendente & { crianca_id: number })[]).filter((x) => minhas.has(x.crianca_id)));
     setSessao((s.data ?? null) as unknown as Sessao | null);
-    setFeitos((f.data ?? []) as unknown as Feito[]);
+    setFeitos((feitosRes.data ?? []) as unknown as Feito[]);
   }, [perfil.id]);
 
   useEffect(() => {
@@ -1044,10 +1056,13 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       setInfo('Enviando foto…');
       const caminho = await enviarFoto(foto, 'checkout');
       setInfo('Finalizando atendimento…');
-      const { error } = await supabase.rpc('aplicador_checkout', {
-        p_lat: pos.lat, p_lng: pos.lng, p_prec: pos.prec, p_foto: caminho, p_resumo: resumo,
-        p_endereco: outroFim && fim.rua.trim() ? fim.texto : null,
-      });
+      const base = { p_lat: pos.lat, p_lng: pos.lng, p_prec: pos.prec, p_foto: caminho, p_resumo: resumo };
+      const endereco = outroFim && fim.rua.trim() ? fim.texto : null;
+      let { error } = await supabase.rpc('aplicador_checkout', endereco ? { ...base, p_endereco: endereco } : base);
+      // Se o banco ainda não aceita o endereço da saída, finaliza mesmo assim, sem ele
+      if (error && endereco && /p_endereco|function|schema cache/i.test(error.message)) {
+        ({ error } = await supabase.rpc('aplicador_checkout', base));
+      }
       if (error) throw new Error(explicarErro('registrar no sistema', error));
       setResumo('');
       setOutroFim(false);
@@ -1066,10 +1081,6 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   function pedirCheckout() {
     if (resumo.trim().length < 10) {
       setErro('Escreva o resumo da sessão (mínimo de 10 caracteres).');
-      return;
-    }
-    if (outroFim && fim.rua.trim().length < 3) {
-      setErro('Confirme no mapa onde você está terminando (a rua precisa estar preenchida).');
       return;
     }
     setErro('');
@@ -1112,20 +1123,25 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
           )}
           <FavoTempo segundos={segundos} />
           <div className="mb-3 space-y-3 rounded-xl bg-sky-50 p-3">
-            <p className="text-xs text-sky-900">
-              Pode finalizar onde o atendimento terminar, mesmo que seja em outro lugar (ex.: começou na escola e terminou em casa).
-            </p>
-            {!outroFim ? (
-              <button type="button" onClick={() => { setOutroFim(true); fim.limpar(); fim.abrir(); }}
-                className="w-full rounded-xl border-2 border-dashed border-sky-300 bg-white px-3 py-2.5 text-left text-sm font-medium text-sky-900 transition hover:border-sky-400">
-                📍 Estou terminando em outro lugar
+            <p className="text-sm font-semibold text-sky-950">Onde você está terminando?</p>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Onde você está terminando">
+              <button type="button" role="radio" aria-checked={!outroFim}
+                onClick={() => { setOutroFim(false); fim.limpar(); }}
+                className={`rounded-xl border-2 p-3 text-left text-sm transition ${!outroFim ? 'border-gray-900 bg-white ring-4 ring-sky-100' : 'border-sky-200 bg-white/70 hover:border-sky-300'}`}>
+                <span className="block font-semibold text-gray-900">✓ Aqui mesmo</span>
+                <span className="block text-xs text-gray-500">No mesmo lugar onde comecei</span>
               </button>
-            ) : (
+              <button type="button" role="radio" aria-checked={outroFim}
+                onClick={() => { if (!outroFim) { setOutroFim(true); fim.limpar(); fim.abrir(); } }}
+                className={`rounded-xl border-2 p-3 text-left text-sm transition ${outroFim ? 'border-gray-900 bg-white ring-4 ring-sky-100' : 'border-sky-200 bg-white/70 hover:border-sky-300'}`}>
+                <span className="block font-semibold text-gray-900">📍 Outro lugar</span>
+                <span className="block text-xs text-gray-500">Ex.: comecei na escola e terminei em casa</span>
+              </button>
+            </div>
+            {outroFim && (
               <div className="space-y-2 rounded-xl bg-white p-3 ring-1 ring-sky-200">
+                <p className="text-xs text-sky-900">Marque no mapa onde você está terminando. Isso fica registrado no atendimento.</p>
                 <CamposEndereco e={fim} idBase="fim" numeroObrigatorio={false} />
-                <button type="button" onClick={() => { setOutroFim(false); fim.limpar(); }} className="text-xs font-medium text-gray-500 underline">
-                  Não, estou terminando no mesmo lugar
-                </button>
               </div>
             )}
           </div>
@@ -1266,7 +1282,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                 </span>
               </div>
               <p className="text-sm text-gray-500">{fmtDataHora(f.checkin_em)} até {fmtDataHora(f.checkout_em)} ({f.duracao_min} min)</p>
-              {f.checkout_no_local === false && (
+              {(f.checkout_no_local === false || f.checkout_endereco) && (
                 <p className="mt-1 inline-block rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-200">
                   Terminou em outro local{f.checkout_endereco ? `: ${f.checkout_endereco}` : ''}
                 </p>
@@ -1574,11 +1590,13 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
     const { data, error } = await montar().limit(2000);
     if (error) { setMsg(error.message); return; }
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""').replace(/\r?\n/g, ' ')}"`;
-    const cab = ['Data', 'Aplicador', 'Aprendente', 'Local', 'Chegada', 'Saída', 'Duração (min)', 'Presença na chegada', 'Presença na saída', 'Status', 'Resumo'];
+    const cab = ['Data', 'Aplicador', 'Aprendente', 'Local de início', 'Chegada', 'Saída', 'Duração (min)', 'Presença na chegada', 'Terminou em', 'Status', 'Resumo'];
     const rows = ((data ?? []) as unknown as Linha[]).map((l) => [
       fmtDataHora(l.checkin_em).slice(0, 8), l.aplicador_usuarios?.nome, l.aplicador_criancas?.nome, l.aplicador_locais?.descricao,
       fmtDataHora(l.checkin_em), fmtDataHora(l.checkout_em), l.duracao_min,
-      l.checkin_no_local ? 'Sim' : 'Não', l.checkout_no_local ? 'Sim' : 'Não', l.status, l.resumo,
+      l.checkin_no_local ? 'Sim' : 'Não',
+      l.checkout_endereco || (l.checkout_no_local === false ? 'Outro local' : l.checkout_no_local ? 'Mesmo local' : '—'),
+      l.status, l.resumo,
     ].map(esc).join(';'));
     const csv = '\uFEFF' + [cab.map(esc).join(';'), ...rows].join('\r\n');
     const a = document.createElement('a');
@@ -1669,7 +1687,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
             Chegada: {l.checkin_no_local ? 'no local' : 'fora do local'}{l.checkin_dist_m !== null && ` (${Math.round(l.checkin_dist_m)} m)`} ·
             Saída: {l.checkout_no_local === null ? '—' : l.checkout_no_local ? 'no local' : 'em outro local'}{l.checkout_dist_m !== null && ` (${Math.round(l.checkout_dist_m)} m do local de chegada)`}
           </p>
-          {l.checkout_no_local === false && (
+          {(l.checkout_no_local === false || l.checkout_endereco) && (
             <p className="mt-1 inline-block rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-200">
               Começou em {l.aplicador_locais?.descricao ?? 'um local'} e terminou em {l.checkout_endereco || 'outro local'}
             </p>
