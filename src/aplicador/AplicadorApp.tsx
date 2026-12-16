@@ -69,6 +69,36 @@ function obterPosicao(): Promise<Posicao> {
   });
 }
 
+// Fica ouvindo o GPS por alguns segundos e vai entregando leituras cada vez mais precisas.
+// A primeira leitura do celular costuma ser aproximada (rede/Wi-Fi); o GPS de verdade chega em seguida.
+function obterPosicaoPrecisa(aoMelhorar: (p: Posicao) => void, metaMetros = 25, limiteMs = 15000): Promise<Posicao> {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) { reject(new Error('Este aparelho não oferece localização.')); return; }
+    let melhor: Posicao | null = null;
+    const terminar = () => {
+      navigator.geolocation.clearWatch(id);
+      clearTimeout(t);
+      if (melhor) resolve(melhor);
+      else reject(new Error('Não foi possível obter a localização. Tente em um local aberto.'));
+    };
+    const id = navigator.geolocation.watchPosition(
+      (g) => {
+        const p = { lat: g.coords.latitude, lng: g.coords.longitude, prec: g.coords.accuracy };
+        if (!melhor || p.prec < melhor.prec) { melhor = p; aoMelhorar(p); }
+        if (p.prec <= metaMetros) terminar();
+      },
+      (e) => {
+        if (e.code === 1) {
+          navigator.geolocation.clearWatch(id); clearTimeout(t);
+          reject(new Error('Permissão de localização negada. Ative a localização no navegador e tente de novo.'));
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: limiteMs },
+    );
+    const t = setTimeout(terminar, limiteMs);
+  });
+}
+
 function fmtDataHora(iso: string | null): string {
   if (!iso) return '—';
   return new Date(iso).toLocaleString('pt-BR', {
@@ -556,28 +586,35 @@ function distanciaM(a: { lat: number; lng: number }, b: { lat: number; lng: numb
 
 function MapaEndereco({ inicio, onPonto }: { inicio: { lat: number; lng: number; prec?: number }; onPonto: (p: { lat: number; lng: number }) => void }) {
   const mapaRef = useRef<LeafletGlobal>(null);
+  const pontoRef = useRef<LeafletGlobal>(null);   // ponto azul (onde a pessoa está)
+  const raioRef = useRef<LeafletGlobal>(null);    // círculo da margem de erro
+  const arrastouRef = useRef(false);              // depois que a pessoa mexe no mapa, ele não pula mais sozinho
+  const aquiRef = useRef(inicio);
   const divRef = useRef<HTMLDivElement>(null);
   const [falhou, setFalhou] = useState(false);
   const [longe, setLonge] = useState(false);
+  const [movendo, setMovendo] = useState(false);
 
+  // Cria o mapa uma vez só
   useEffect(() => {
     let mapa: LeafletGlobal = null;
     let espera: ReturnType<typeof setTimeout> | undefined;
     let vivo = true;
     carregarLeaflet().then((L) => {
       if (!vivo || !divRef.current) return;
-      mapa = L.map(divRef.current, { zoomControl: false, attributionControl: true }).setView([inicio.lat, inicio.lng], 18);
+      const a = aquiRef.current ?? inicio;
+      mapa = L.map(divRef.current, { zoomControl: false, attributionControl: true }).setView([a.lat, a.lng], 18);
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
       mapaRef.current = mapa;
-      // Ponto azul: onde a pessoa está agora (referência), com a margem de erro do GPS
-      if (inicio.prec && inicio.prec < 300) {
-        L.circle([inicio.lat, inicio.lng], { radius: inicio.prec, color: '#2563eb', weight: 1, fillColor: '#3b82f6', fillOpacity: 0.12, interactive: false }).addTo(mapa);
-      }
-      L.circleMarker([inicio.lat, inicio.lng], { radius: 7, color: '#ffffff', weight: 3, fillColor: '#2563eb', fillOpacity: 1, interactive: false }).addTo(mapa);
+      raioRef.current = L.circle([a.lat, a.lng], { radius: Math.min(a.prec ?? 30, 500), color: '#2563eb', weight: 1, fillColor: '#3b82f6', fillOpacity: 0.12, interactive: false }).addTo(mapa);
+      pontoRef.current = L.circleMarker([a.lat, a.lng], { radius: 7, color: '#ffffff', weight: 3, fillColor: '#2563eb', fillOpacity: 1, interactive: false }).addTo(mapa);
+      mapa.on('dragstart', () => { arrastouRef.current = true; });
+      mapa.on('movestart', () => setMovendo(true));
       mapa.on('moveend', () => {
+        setMovendo(false);
         const c = mapa.getCenter();
         const p = { lat: c.lat, lng: c.lng };
-        setLonge(distanciaM(p, inicio) > 200);
+        setLonge(distanciaM(p, aquiRef.current ?? inicio) > 200);
         // espera o mapa parar um pouco antes de buscar o endereço (o serviço aceita 1 busca por segundo)
         if (espera) clearTimeout(espera);
         espera = setTimeout(() => onPonto(p), 700);
@@ -585,7 +622,18 @@ function MapaEndereco({ inicio, onPonto }: { inicio: { lat: number; lng: number;
     }).catch(() => { if (vivo) setFalhou(true); });
     return () => { vivo = false; if (espera) clearTimeout(espera); if (mapa) mapa.remove(); mapaRef.current = null; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inicio.lat, inicio.lng]);
+  }, []);
+
+  // Quando chega uma leitura de GPS mais precisa: move o ponto azul e, se a pessoa ainda não mexeu, centraliza nele
+  useEffect(() => {
+    aquiRef.current = inicio;
+    const m = mapaRef.current;
+    if (!m) return;
+    pontoRef.current?.setLatLng([inicio.lat, inicio.lng]);
+    raioRef.current?.setLatLng([inicio.lat, inicio.lng]);
+    raioRef.current?.setRadius(Math.min(inicio.prec ?? 30, 500));
+    if (!arrastouRef.current) m.setView([inicio.lat, inicio.lng], 18);
+  }, [inicio.lat, inicio.lng, inicio.prec]);
 
   if (falhou) return <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">Não foi possível abrir o mapa. Preencha o endereço abaixo.</p>;
 
@@ -593,13 +641,48 @@ function MapaEndereco({ inicio, onPonto }: { inicio: { lat: number; lng: number;
     <div className="space-y-1">
       <div className="relative h-52 overflow-hidden rounded-xl ring-1 ring-gray-200">
         <div ref={divRef} className="h-full w-full" />
-        {/* Alfinete fixo no centro: quem se mexe é o mapa */}
-        <div className="pointer-events-none absolute left-1/2 top-1/2 z-[1000] -translate-x-1/2 -translate-y-full" aria-hidden="true">
-          <svg width="34" height="44" viewBox="0 0 34 44"><path d="M17 43C17 43 32 27 32 16A15 15 0 1 0 2 16C2 27 17 43 17 43Z" fill="#1A1A1A" /><circle cx="17" cy="16" r="6" fill={AMARELO_MARCA} /></svg>
+        {/* Alfinete-abelha fixo no centro: quem se mexe é o mapa. Sobe um pouco enquanto arrasta. */}
+        <div className="pointer-events-none absolute left-1/2 top-1/2 z-[1000]" aria-hidden="true">
+          {/* sombra no chão: diminui quando o alfinete sobe */}
+          <div className="absolute left-0 top-0 h-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/40 blur-[2px] transition-all duration-200"
+            style={{ width: movendo ? 9 : 16, opacity: movendo ? 0.25 : 0.5 }} />
+          {/* pontinho redondo no chão, onde o alfinete vai cair */}
+          <div className="absolute left-0 top-0 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-gray-900 shadow"
+            style={{ opacity: movendo ? 1 : 0, transition: 'opacity 150ms' }} />
+          {/* alfinete: sobe ao arrastar e cai com um quiquinho ao soltar */}
+          <div className="absolute left-0 top-0"
+            style={{
+              transform: `translate(-50%, ${movendo ? -52 : -38}px)`,
+              transition: movendo ? 'transform 150ms ease-out' : 'transform 350ms cubic-bezier(.34,1.8,.64,1)',
+            }}>
+            <svg width="32" height="39" viewBox="0 0 44 54" style={{ filter: 'drop-shadow(0 2px 2px rgba(0,0,0,.35))' }}>
+              <defs>
+                <radialGradient id="bh-corpo" cx="35%" cy="30%" r="75%">
+                  <stop offset="0%" stopColor="#FFF59A" />
+                  <stop offset="55%" stopColor={AMARELO_MARCA} />
+                  <stop offset="100%" stopColor="#D9B600" />
+                </radialGradient>
+                <clipPath id="bh-gota"><path d="M22 52C22 52 40 33 40 20A18 18 0 1 0 4 20C4 33 22 52 22 52Z" /></clipPath>
+              </defs>
+              {/* asinhas */}
+              <ellipse cx="9" cy="9" rx="8" ry="5.5" transform="rotate(-30 9 9)" fill="#FFFFFF" fillOpacity="0.9" stroke="#1A1A1A" strokeWidth="1.5" />
+              <ellipse cx="35" cy="9" rx="8" ry="5.5" transform="rotate(30 35 9)" fill="#FFFFFF" fillOpacity="0.9" stroke="#1A1A1A" strokeWidth="1.5" />
+              {/* corpo em gota com listras */}
+              <path d="M22 52C22 52 40 33 40 20A18 18 0 1 0 4 20C4 33 22 52 22 52Z" fill="url(#bh-corpo)" />
+              <g clipPath="url(#bh-gota)" fill="#1A1A1A">
+                <rect x="0" y="16" width="44" height="5" />
+                <rect x="0" y="27" width="44" height="5" />
+                <rect x="0" y="38" width="44" height="5" />
+              </g>
+              <path d="M22 52C22 52 40 33 40 20A18 18 0 1 0 4 20C4 33 22 52 22 52Z" fill="none" stroke="#1A1A1A" strokeWidth="2.5" />
+              {/* brilho */}
+              <ellipse cx="15" cy="11" rx="4.5" ry="3" fill="#FFFFFF" fillOpacity="0.7" />
+            </svg>
+          </div>
         </div>
         {/* Botão para voltar o mapa para onde a pessoa está */}
         <button type="button" aria-label="Centralizar na minha localização"
-          onClick={() => mapaRef.current?.setView([inicio.lat, inicio.lng], 18)}
+          onClick={() => { arrastouRef.current = false; mapaRef.current?.setView([inicio.lat, inicio.lng], 18); }}
           className="absolute bottom-3 right-3 z-[1000] flex h-10 w-10 items-center justify-center rounded-full bg-white shadow-md ring-1 ring-black/10 hover:bg-gray-50">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2.2" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="#2563eb" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /><circle cx="12" cy="12" r="8" /></svg>
         </button>
@@ -693,10 +776,13 @@ function useEnderecoGps() {
   }
   async function abrir() {
     setStatus('buscando');
+    let primeira = true;
     try {
-      const pos = await obterPosicao();
-      setInicio({ lat: pos.lat, lng: pos.lng, prec: pos.prec });
-      setVersao((v) => v + 1);
+      // O mapa abre na primeira leitura e vai se ajustando sozinho conforme o GPS fica mais preciso
+      const pos = await obterPosicaoPrecisa((p) => {
+        setInicio({ lat: p.lat, lng: p.lng, prec: p.prec });
+        if (primeira) { setVersao((v) => v + 1); primeira = false; }
+      });
       await preencher(pos);
     } catch { setStatus('erro'); }
   }
@@ -791,9 +877,11 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   async function buscarEndereco() {
     setEndStatus('buscando');
     try {
-      const pos = await obterPosicao();
-      setMapaInicio({ lat: pos.lat, lng: pos.lng, prec: pos.prec });
-      setMapaVersao((v) => v + 1);
+      let primeira = true;
+      const pos = await obterPosicaoPrecisa((p) => {
+        setMapaInicio({ lat: p.lat, lng: p.lng, prec: p.prec });
+        if (primeira) { setMapaVersao((v) => v + 1); primeira = false; }
+      });
       await preencherEndereco(pos);
     } catch {
       setEndStatus('erro');
