@@ -495,8 +495,107 @@ function AplicadorLogin() {
   );
 }
 
+// Busca o endereço (rua, número, bairro, cidade) a partir da posição do GPS, pelo OpenStreetMap (grátis, sem chave)
+interface EnderecoGps { rua: string; numero: string; bairro: string; cidade: string }
+async function enderecoPeloGps(lat: number, lng: number): Promise<EnderecoGps> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const r = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&addressdetails=1&zoom=18&accept-language=pt-BR`,
+      { signal: ctrl.signal, headers: { Accept: 'application/json' } },
+    );
+    if (!r.ok) throw new Error('falha');
+    const j = (await r.json()) as { address?: Record<string, string> };
+    const a = j.address ?? {};
+    const uf = (a['ISO3166-2-lvl4'] ?? '').replace('BR-', '');
+    const cidade = a.city || a.town || a.village || a.municipality || '';
+    return {
+      rua: a.road || a.pedestrian || a.residential || a.footway || a.path || '',
+      numero: a.house_number || '',
+      bairro: a.suburb || a.neighbourhood || a.quarter || a.city_district || '',
+      cidade: cidade && uf ? `${cidade} – ${uf}` : cidade,
+    };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 // Tipos de lugar para o check-in em local novo (um toque, sem digitar endereço)
 const TIPOS_LOCAL = ['Casa', 'Escola', 'Clínica', 'Parque', 'Praça', 'Shopping', 'Outro'];
+
+// ===== MapaEndereco (estilo iFood: alfinete fixo no meio, arrasta o mapa) =====
+// Usa Leaflet + OpenStreetMap carregados da internet (grátis, sem chave, sem instalar nada).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type LeafletGlobal = any;
+let leafletPromise: Promise<LeafletGlobal> | null = null;
+function carregarLeaflet(): Promise<LeafletGlobal> {
+  const w = window as unknown as { L?: LeafletGlobal };
+  if (w.L) return Promise.resolve(w.L);
+  if (leafletPromise) return leafletPromise;
+  leafletPromise = new Promise((resolve, reject) => {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+    document.head.appendChild(css);
+    const js = document.createElement('script');
+    js.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+    js.onload = () => resolve((window as unknown as { L: LeafletGlobal }).L);
+    js.onerror = () => { leafletPromise = null; reject(new Error('mapa')); };
+    document.head.appendChild(js);
+  });
+  return leafletPromise;
+}
+
+function distanciaM(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+function MapaEndereco({ inicio, onPonto }: { inicio: { lat: number; lng: number }; onPonto: (p: { lat: number; lng: number }) => void }) {
+  const divRef = useRef<HTMLDivElement>(null);
+  const [falhou, setFalhou] = useState(false);
+  const [longe, setLonge] = useState(false);
+
+  useEffect(() => {
+    let mapa: LeafletGlobal = null;
+    let espera: ReturnType<typeof setTimeout> | undefined;
+    let vivo = true;
+    carregarLeaflet().then((L) => {
+      if (!vivo || !divRef.current) return;
+      mapa = L.map(divRef.current, { zoomControl: false, attributionControl: true }).setView([inicio.lat, inicio.lng], 18);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
+      mapa.on('moveend', () => {
+        const c = mapa.getCenter();
+        const p = { lat: c.lat, lng: c.lng };
+        setLonge(distanciaM(p, inicio) > 200);
+        // espera o mapa parar um pouco antes de buscar o endereço (o serviço aceita 1 busca por segundo)
+        if (espera) clearTimeout(espera);
+        espera = setTimeout(() => onPonto(p), 700);
+      });
+    }).catch(() => { if (vivo) setFalhou(true); });
+    return () => { vivo = false; if (espera) clearTimeout(espera); if (mapa) mapa.remove(); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inicio.lat, inicio.lng]);
+
+  if (falhou) return <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">Não foi possível abrir o mapa. Preencha o endereço abaixo.</p>;
+
+  return (
+    <div className="space-y-1">
+      <div className="relative h-52 overflow-hidden rounded-xl ring-1 ring-gray-200">
+        <div ref={divRef} className="h-full w-full" />
+        {/* Alfinete fixo no centro: quem se mexe é o mapa */}
+        <div className="pointer-events-none absolute left-1/2 top-1/2 z-[1000] -translate-x-1/2 -translate-y-full" aria-hidden="true">
+          <svg width="34" height="44" viewBox="0 0 34 44"><path d="M17 43C17 43 32 27 32 16A15 15 0 1 0 2 16C2 27 17 43 17 43Z" fill="#1A1A1A" /><circle cx="17" cy="16" r="6" fill={AMARELO_MARCA} /></svg>
+        </div>
+      </div>
+      <p className="text-xs text-gray-500">Arraste o mapa até o alfinete ficar em cima do lugar certo.</p>
+      {longe && <p className="text-xs font-medium text-amber-800">O alfinete está a mais de 200 m de onde você está. Confira se é o lugar certo.</p>}
+    </div>
+  );
+}
 
 // ===== FavoTempo (cronômetro em forma de favo) =====
 // O favo vai "enchendo de mel" ao longo de 1 hora de atendimento.
@@ -555,10 +654,87 @@ interface Feito {
   status: string;
   resumo: string | null;
   checkout_no_local: boolean | null;
+  checkout_endereco?: string | null;
   aplicador_locais: { descricao: string; status: string; aplicador_criancas: { nome: string } | null } | null;
 }
 
+// ===== Padrão de endereço pelo GPS (mapa com alfinete + campos) =====
+// Usado no cadastro de local novo e na saída em outro lugar.
+function useEnderecoGps() {
+  const [rua, setRua] = useState('');
+  const [num, setNum] = useState('');
+  const [bairro, setBairro] = useState('');
+  const [cidade, setCidade] = useState('');
+  const [status, setStatus] = useState<'' | 'buscando' | 'ok' | 'erro'>('');
+  const [inicio, setInicio] = useState<{ lat: number; lng: number } | null>(null);
+  const [versao, setVersao] = useState(0);
+
+  async function preencher(p: { lat: number; lng: number }) {
+    setStatus('buscando');
+    try {
+      const e = await enderecoPeloGps(p.lat, p.lng);
+      setRua(e.rua); setBairro(e.bairro); setCidade(e.cidade);
+      setNum((atual) => atual || e.numero);
+      setStatus(e.rua || e.cidade ? 'ok' : 'erro');
+    } catch { setStatus('erro'); }
+  }
+  async function abrir() {
+    setStatus('buscando');
+    try {
+      const pos = await obterPosicao();
+      setInicio({ lat: pos.lat, lng: pos.lng });
+      setVersao((v) => v + 1);
+      await preencher(pos);
+    } catch { setStatus('erro'); }
+  }
+  function limpar() { setRua(''); setNum(''); setBairro(''); setCidade(''); setStatus(''); setInicio(null); }
+  const texto = [`${rua.trim()}${num.trim() ? ', ' + num.trim() : ''}`, bairro.trim(), cidade.trim()].filter(Boolean).join(' – ').slice(0, 200);
+  return { rua, setRua, num, setNum, bairro, setBairro, cidade, setCidade, status, inicio, versao, preencher, abrir, limpar, texto };
+}
+
+function CamposEndereco({ e, idBase, numeroObrigatorio }: { e: ReturnType<typeof useEnderecoGps>; idBase: string; numeroObrigatorio: boolean }) {
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <p className={`${labelCls} !mb-0`}>Endereço</p>
+        {e.status === 'buscando' && <span className="text-xs text-gray-500">Buscando endereço…</span>}
+        {e.status === 'ok' && <span className="text-xs font-medium text-green-700">✓ Endereço encontrado</span>}
+      </div>
+      {e.inicio && <MapaEndereco key={e.versao} inicio={e.inicio} onPonto={e.preencher} />}
+      {e.status === 'erro' && (
+        <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">Não foi possível achar o endereço pelo GPS aqui. Arraste o mapa, preencha à mão ou toque em "Voltar para minha localização".</p>
+      )}
+      <div>
+        <label htmlFor={`${idBase}-rua`} className="mb-1 block text-xs text-gray-500">Rua</label>
+        <input id={`${idBase}-rua`} maxLength={100} className={inputCls} value={e.rua} onChange={(ev) => e.setRua(ev.target.value)} placeholder="Nome da rua" />
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        <div>
+          <label htmlFor={`${idBase}-num`} className={`mb-1 block text-xs ${numeroObrigatorio ? 'font-semibold text-gray-800' : 'text-gray-500'}`}>Número{numeroObrigatorio ? ' *' : ''}</label>
+          <input id={`${idBase}-num`} maxLength={10} className={`${inputCls} ${!e.num && e.status === 'ok' ? 'border-amber-400 ring-4 ring-amber-100' : ''}`}
+            value={e.num} onChange={(ev) => e.setNum(ev.target.value)} placeholder="ou s/n" />
+        </div>
+        <div className="col-span-2">
+          <label htmlFor={`${idBase}-bai`} className="mb-1 block text-xs text-gray-500">Bairro</label>
+          <input id={`${idBase}-bai`} maxLength={60} className={inputCls} value={e.bairro} onChange={(ev) => e.setBairro(ev.target.value)} />
+        </div>
+      </div>
+      <div>
+        <label htmlFor={`${idBase}-cid`} className="mb-1 block text-xs text-gray-500">Cidade</label>
+        <input id={`${idBase}-cid`} maxLength={60} className={inputCls} value={e.cidade} onChange={(ev) => e.setCidade(ev.target.value)} />
+      </div>
+      <button type="button" disabled={e.status === 'buscando'} onClick={e.abrir}
+        className="text-xs font-medium text-gray-500 underline underline-offset-2 hover:text-gray-900 disabled:opacity-50">
+        📍 Voltar para minha localização
+      </button>
+    </div>
+  );
+}
+
 function CheckinPanel({ perfil }: { perfil: Perfil }) {
+  // Endereço de onde o atendimento terminou (só quando termina em outro lugar)
+  const fim = useEnderecoGps();
+  const [outroFim, setOutroFim] = useState(false);
   const [locais, setLocais] = useState<LocalOpcao[]>([]);
   const [criancas, setCriancas] = useState<CriancaOpcao[]>([]);
   const [pendentes, setPendentes] = useState<Pendente[]>([]);
@@ -576,6 +752,40 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   const [nDesc, setNDesc] = useState('');
   const [nEnd, setNEnd] = useState('');
   const [nObs, setNObs] = useState(''); // observação opcional do lugar novo
+  // Endereço do lugar novo (preenchido pelo GPS; o aplicador completa o número)
+  const [endRua, setEndRua] = useState('');
+  const [endNum, setEndNum] = useState('');
+  const [endBairro, setEndBairro] = useState('');
+  const [endCidade, setEndCidade] = useState('');
+  const [endStatus, setEndStatus] = useState<'' | 'buscando' | 'ok' | 'erro'>('');
+  const [mapaInicio, setMapaInicio] = useState<{ lat: number; lng: number } | null>(null);
+  const [mapaVersao, setMapaVersao] = useState(0); // força recentralizar o mapa
+
+  // Preenche rua/bairro/cidade a partir de um ponto. Não apaga o número que a pessoa já digitou.
+  async function preencherEndereco(p: { lat: number; lng: number }) {
+    setEndStatus('buscando');
+    try {
+      const e = await enderecoPeloGps(p.lat, p.lng);
+      setEndRua(e.rua); setEndBairro(e.bairro); setEndCidade(e.cidade);
+      setEndNum((atual) => atual || e.numero);
+      setEndStatus(e.rua || e.cidade ? 'ok' : 'erro');
+    } catch {
+      setEndStatus('erro');
+    }
+  }
+
+  // Abre o mapa na posição do GPS e já busca o endereço
+  async function buscarEndereco() {
+    setEndStatus('buscando');
+    try {
+      const pos = await obterPosicao();
+      setMapaInicio({ lat: pos.lat, lng: pos.lng });
+      setMapaVersao((v) => v + 1);
+      await preencherEndereco(pos);
+    } catch {
+      setEndStatus('erro');
+    }
+  }
 
   const carregar = useCallback(async () => {
     const inicioDia = new Date();
@@ -596,7 +806,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
         .maybeSingle(),
       supabase
         .from('aplicador_atendimentos')
-        .select('id, checkin_em, checkout_em, duracao_min, status, resumo, checkout_no_local, aplicador_locais(descricao, status, aplicador_criancas(nome))')
+        .select('id, checkin_em, checkout_em, duracao_min, status, resumo, checkout_no_local, checkout_endereco, aplicador_locais(descricao, status, aplicador_criancas(nome))')
         .eq('aplicador_id', perfil.id)
         .neq('status', 'em_andamento')
         .gte('checkin_em', inicioDia.toISOString())
@@ -680,7 +890,8 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
         // Ex.: "Casa – casa da avó". Endereço é opcional: o administrador confere pelo mapa e pode corrigir ao aprovar.
         p_crianca_id: Number(nCrianca),
         p_descricao: (nObs.trim() ? `${nDesc.trim()} – ${nObs.trim()}` : nDesc.trim()).slice(0, 80),
-        p_endereco: nEnd.trim().length >= 3 ? nEnd.trim() : 'Endereço não informado (ver localização no mapa)',
+        // Ex.: "Rua das Acácias, 245 – Jardim Primavera, Petrolina – PE"
+        p_endereco: [`${endRua.trim()}, ${endNum.trim()}`, endBairro.trim(), endCidade.trim()].filter(Boolean).join(' – ').slice(0, 200),
         p_lat: pos.lat, p_lng: pos.lng, p_prec: pos.prec, p_foto: caminho,
       });
       if (error) throw new Error(explicarErro('registrar no sistema', error));
@@ -690,6 +901,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       setNDesc('');
       setNEnd('');
       setNObs('');
+      setEndRua(''); setEndNum(''); setEndBairro(''); setEndCidade(''); setEndStatus(''); setMapaInicio(null);
       await carregar();
     } catch (e) {
       setInfo('');
@@ -709,6 +921,14 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       setErro('Toque no tipo de lugar (Casa, Escola, Parque…).');
       return;
     }
+    if (endRua.trim().length < 3) {
+      setErro('Preencha a rua do endereço (ou toque em "Buscar de novo" para pegar pelo GPS).');
+      return;
+    }
+    if (!endNum.trim()) {
+      setErro('Preencha o número do endereço. Se não tiver número, escreva s/n.');
+      return;
+    }
     setErro('');
     setInfo('');
     setCamera('novo');
@@ -725,9 +945,12 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       setInfo('Finalizando atendimento…');
       const { error } = await supabase.rpc('aplicador_checkout', {
         p_lat: pos.lat, p_lng: pos.lng, p_prec: pos.prec, p_foto: caminho, p_resumo: resumo,
+        p_endereco: outroFim && fim.rua.trim() ? fim.texto : null,
       });
       if (error) throw new Error(explicarErro('registrar no sistema', error));
       setResumo('');
+      setOutroFim(false);
+      fim.limpar();
       setInfo('Atendimento finalizado. Obrigado!');
       await carregar();
     } catch (e) {
@@ -742,6 +965,10 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   function pedirCheckout() {
     if (resumo.trim().length < 10) {
       setErro('Escreva o resumo da sessão (mínimo de 10 caracteres).');
+      return;
+    }
+    if (outroFim && fim.rua.trim().length < 3) {
+      setErro('Confirme no mapa onde você está terminando (a rua precisa estar preenchida).');
       return;
     }
     setErro('');
@@ -783,9 +1010,24 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
             </p>
           )}
           <FavoTempo segundos={segundos} />
-          <p className="mb-3 rounded-xl bg-sky-50 p-3 text-xs text-sky-900">
-            Pode finalizar onde o atendimento terminar, mesmo que seja em outro lugar (ex.: começou na escola e terminou em casa). O app registra onde você terminou.
-          </p>
+          <div className="mb-3 space-y-3 rounded-xl bg-sky-50 p-3">
+            <p className="text-xs text-sky-900">
+              Pode finalizar onde o atendimento terminar, mesmo que seja em outro lugar (ex.: começou na escola e terminou em casa).
+            </p>
+            {!outroFim ? (
+              <button type="button" onClick={() => { setOutroFim(true); fim.limpar(); fim.abrir(); }}
+                className="w-full rounded-xl border-2 border-dashed border-sky-300 bg-white px-3 py-2.5 text-left text-sm font-medium text-sky-900 transition hover:border-sky-400">
+                📍 Estou terminando em outro lugar
+              </button>
+            ) : (
+              <div className="space-y-2 rounded-xl bg-white p-3 ring-1 ring-sky-200">
+                <CamposEndereco e={fim} idBase="fim" numeroObrigatorio={false} />
+                <button type="button" onClick={() => { setOutroFim(false); fim.limpar(); }} className="text-xs font-medium text-gray-500 underline">
+                  Não, estou terminando no mesmo lugar
+                </button>
+              </div>
+            )}
+          </div>
           <label htmlFor="resumo" className="mb-1 block text-sm font-medium text-gray-700">Resumo da sessão (3 a 4 linhas)</label>
           <textarea id="resumo" rows={5} maxLength={400} value={resumo} onChange={(e) => setResumo(e.target.value)}
             placeholder="O que foi trabalhado e como a aprendente respondeu."
@@ -823,7 +1065,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
 
                       {!formAberto ? (
                         <button type="button"
-                          onClick={() => { setErro(''); setInfo(''); setLocalSel(null); setNCrianca(String(c.id)); setNDesc(''); setNEnd(''); setNObs(''); setNovoAberto(true); }}
+                          onClick={() => { setErro(''); setInfo(''); setLocalSel(null); setNCrianca(String(c.id)); setNDesc(''); setNEnd(''); setNObs(''); setEndRua(''); setEndNum(''); setEndBairro(''); setEndCidade(''); setMapaInicio(null); setNovoAberto(true); buscarEndereco(); }}
                           className="w-full rounded-xl border-2 border-dashed border-amber-300 bg-white px-3 py-2.5 text-left text-sm font-medium text-amber-900 transition hover:border-amber-400 hover:bg-amber-50">
                           + {locaisDela.length === 0 ? 'Cadastrar o local onde estou' : 'Estou em outro lugar (casa, praça, shopping…)'}
                         </button>
@@ -843,11 +1085,44 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                               ))}
                             </div>
                           </fieldset>
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                              <p className={`${labelCls} !mb-0`}>Endereço</p>
+                              {endStatus === 'buscando' && <span className="text-xs text-gray-500">Buscando endereço…</span>}
+                              {endStatus === 'ok' && <span className="text-xs font-medium text-green-700">✓ Endereço encontrado</span>}
+                            </div>
+                            {mapaInicio && <MapaEndereco key={mapaVersao} inicio={mapaInicio} onPonto={preencherEndereco} />}
+                            {endStatus === 'erro' && (
+                              <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">Não foi possível achar o endereço pelo GPS aqui. Arraste o mapa, preencha à mão ou toque em "Buscar de novo".</p>
+                            )}
+                            <div>
+                              <label htmlFor={`n-rua-${c.id}`} className="mb-1 block text-xs text-gray-500">Rua</label>
+                              <input id={`n-rua-${c.id}`} maxLength={100} className={inputCls} value={endRua} onChange={(e) => setEndRua(e.target.value)} placeholder="Nome da rua" />
+                            </div>
+                            <div className="grid grid-cols-3 gap-2">
+                              <div>
+                                <label htmlFor={`n-num-${c.id}`} className="mb-1 block text-xs font-semibold text-gray-800">Número *</label>
+                                <input id={`n-num-${c.id}`} maxLength={10} inputMode="text" className={`${inputCls} ${!endNum && endStatus === 'ok' ? 'border-amber-400 ring-4 ring-amber-100' : ''}`}
+                                  value={endNum} onChange={(e) => setEndNum(e.target.value)} placeholder="ou s/n" />
+                              </div>
+                              <div className="col-span-2">
+                                <label htmlFor={`n-bai-${c.id}`} className="mb-1 block text-xs text-gray-500">Bairro</label>
+                                <input id={`n-bai-${c.id}`} maxLength={60} className={inputCls} value={endBairro} onChange={(e) => setEndBairro(e.target.value)} />
+                              </div>
+                            </div>
+                            <div>
+                              <label htmlFor={`n-cid-${c.id}`} className="mb-1 block text-xs text-gray-500">Cidade</label>
+                              <input id={`n-cid-${c.id}`} maxLength={60} className={inputCls} value={endCidade} onChange={(e) => setEndCidade(e.target.value)} />
+                            </div>
+                            <button type="button" disabled={endStatus === 'buscando'} onClick={buscarEndereco}
+                              className="text-xs font-medium text-gray-500 underline underline-offset-2 hover:text-gray-900 disabled:opacity-50">
+                              📍 Voltar para minha localização
+                            </button>
+                          </div>
                           <div>
                             <label htmlFor={`n-obs-${c.id}`} className={labelCls}>Observação (opcional)</label>
                             <input id={`n-obs-${c.id}`} maxLength={60} className={inputCls} value={nObs} onChange={(e) => setNObs(e.target.value)}
                               placeholder="Ex.: casa da avó, Escola Sol, Praça da Matriz" />
-                            <p className="mt-1 text-xs text-gray-500">Não precisa saber o endereço: a localização do celular vai junto para o administrador ver no mapa.</p>
                           </div>
                           <div className="flex gap-2">
                             <button type="button" className={`${btnCls} flex-1`} onClick={pedirCheckinNovo}>Cheguei a este lugar</button>
@@ -891,7 +1166,9 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
               </div>
               <p className="text-sm text-gray-500">{fmtDataHora(f.checkin_em)} até {fmtDataHora(f.checkout_em)} ({f.duracao_min} min)</p>
               {f.checkout_no_local === false && (
-                <p className="mt-1 inline-block rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-200">Terminou em outro local</p>
+                <p className="mt-1 inline-block rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-200">
+                  Terminou em outro local{f.checkout_endereco ? `: ${f.checkout_endereco}` : ''}
+                </p>
               )}
               {f.aplicador_locais?.status === 'pendente' && (
                 <p className="text-xs text-amber-800">Local aguardando aprovação do administrador.</p>
@@ -1051,6 +1328,7 @@ interface Linha {
   checkout_no_local: boolean | null;
   checkin_dist_m: number | null;
   checkout_dist_m: number | null;
+  checkout_endereco?: string | null;
   resumo: string | null;
   observacao_admin: string | null;
   checkin_foto: string | null;
@@ -1292,7 +1570,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
           </p>
           {l.checkout_no_local === false && (
             <p className="mt-1 inline-block rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-200">
-              Começou em {l.aplicador_locais?.descricao ?? 'um local'} e terminou em outro local
+              Começou em {l.aplicador_locais?.descricao ?? 'um local'} e terminou em {l.checkout_endereco || 'outro local'}
             </p>
           )}
           {l.aplicador_locais?.status === 'pendente' && (
