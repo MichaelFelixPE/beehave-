@@ -704,7 +704,7 @@ const MODELOS_FICHA = {
 type PapelFicha = keyof typeof MODELOS_FICHA;
 // Tipo do atendimento: pelo plano Unimed ou particular da Beehave (cada um tem a sua ficha)
 type PlanoAtendimento = 'unimed' | 'beehave';
-const NOME_PLANO: Record<PlanoAtendimento, string> = { unimed: 'Unimed', beehave: 'Beehave' };
+const NOME_PLANO: Record<PlanoAtendimento, string> = { unimed: 'Unimed', beehave: 'Outro' };
 const ATIVIDADES_PADRAO = ['Reunião com família', 'Reunião com profissional', 'Reunião com escola'];
 
 // Posições (em pontos do PDF, a partir do topo) medidas nos modelos
@@ -947,7 +947,7 @@ function FichaFrequencia({ papel }: { papel: PapelFicha }) {
               <button key={t} type="button" role="radio" aria-checked={plano === t}
                 onClick={() => { if (t === plano) return; setPlano(t); const m = periodosFicha(t)[0]; setMesSel(`${m.ano}-${m.mes}`); }}
                 className={`rounded-xl border-2 px-3 py-2.5 text-sm font-semibold transition ${plano === t ? 'border-gray-900 bg-amber-50 text-gray-900 ring-4 ring-amber-100' : 'border-gray-200 bg-white text-gray-700 hover:border-amber-300'}`}>
-                {t === 'unimed' ? 'Plano Unimed' : 'Beehave'}
+                {t === 'unimed' ? 'Plano Unimed' : 'Outro'}
                 <span className="block text-xs font-normal text-gray-500">{t === 'unimed' ? 'do dia 26 ao dia 25' : 'do dia 1 ao fim do mês'}</span>
               </button>
             ))}
@@ -962,14 +962,14 @@ function FichaFrequencia({ papel }: { papel: PapelFicha }) {
         <div>
           <label htmlFor="ficha-cr" className={labelCls}>Aprendente</label>
           <select id="ficha-cr" className={inputCls} value={crianca} onChange={(e) => setCrianca(e.target.value)} disabled={aprendentes.length === 0}>
-            <option value="">{aprendentes.length === 0 ? `Nenhum atendimento ${plano === 'unimed' ? 'pelo plano' : 'Beehave'} finalizado neste ${plano === 'unimed' ? 'período' : 'mês'}` : 'Selecione'}</option>
+            <option value="">{aprendentes.length === 0 ? `Nenhum atendimento ${plano === 'unimed' ? 'pelo plano' : 'de outro tipo'} finalizado neste ${plano === 'unimed' ? 'período' : 'mês'}` : 'Selecione'}</option>
             {aprendentes.map((a) => <option key={a.crianca_id} value={a.crianca_id}>{a.nome} ({a.qtd})</option>)}
           </select>
         </div>
         <AvisoErro texto={erro} />
         {dados && (
           <div className="rounded-xl bg-gray-50 p-3 text-sm text-gray-700 ring-1 ring-gray-100">
-            <p><strong>Ficha de {modelo.nome} · {plano === 'unimed' ? 'Plano Unimed' : 'Beehave'}</strong></p>
+            <p><strong>Ficha de {modelo.nome} · {plano === 'unimed' ? 'Plano Unimed' : 'Outro'}</strong></p>
             <p className="mt-1">{dados.atendimentos.length} atendimento(s) · {horasTexto(totalMin)} no {plano === 'unimed' ? 'período' : 'mês'}</p>
             <p className="mt-1 text-xs text-gray-500">Responsável, senha de autorização, observações e assinaturas ficam em branco para preencher à mão.</p>
           </div>
@@ -1147,7 +1147,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
     if (!plano) return '';
     try { localStorage.setItem(chavePlano(criancaId), plano); } catch { /* sem problema */ }
     const { error } = await supabase.rpc('aplicador_definir_plano', { p_plano: plano });
-    return error ? ' Atenção: não foi possível marcar se é Unimed ou Beehave. Avise o administrador.' : '';
+    return error ? ' Atenção: não foi possível marcar se é Unimed ou Outro. Avise o administrador.' : '';
   }
   function EscolhaPlano() {
     return (
@@ -1157,7 +1157,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
           {(['unimed', 'beehave'] as PlanoAtendimento[]).map((t) => (
             <button key={t} type="button" role="radio" aria-checked={plano === t} onClick={() => { setPlano(t); setErro(''); }}
               className={`rounded-xl border-2 px-3 py-2 text-sm font-semibold transition ${plano === t ? 'border-gray-900 bg-amber-50 text-gray-900 ring-4 ring-amber-100' : 'border-gray-200 bg-white text-gray-700 hover:border-amber-300'}`}>
-              {t === 'unimed' ? 'Plano Unimed' : 'Beehave'}
+              {t === 'unimed' ? 'Plano Unimed' : 'Outro'}
             </button>
           ))}
         </div>
@@ -1370,7 +1370,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       return;
     }
     if (!plano) {
-      setErro('Marque se o atendimento é pelo Plano Unimed ou Beehave.');
+      setErro('Marque se o atendimento é pelo Plano Unimed ou Outro.');
       return;
     }
     setErro('');
@@ -1624,7 +1624,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
 
               {locais.length > 0 && !novoAberto && (
                 <button className={`${btnCls} mt-2 w-full`} disabled={localSel === null} onClick={() => {
-                  if (!plano) { setErro('Marque se o atendimento é pelo Plano Unimed ou Beehave.'); return; }
+                  if (!plano) { setErro('Marque se o atendimento é pelo Plano Unimed ou Outro.'); return; }
                   setErro(''); setInfo(''); setCamera('in');
                 }}>
                   {localSel === null ? 'Escolha o local acima' : 'Cheguei ao local'}
@@ -2071,7 +2071,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
           </p>
           {l.plano && (
             <p className={`mt-1 mr-1 inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${l.plano === 'unimed' ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : 'bg-amber-50 text-amber-900 ring-amber-200'}`}>
-              {l.plano === 'unimed' ? 'Plano Unimed' : 'Beehave'}
+              {l.plano === 'unimed' ? 'Plano Unimed' : 'Outro'}
             </p>
           )}
           {(l.checkout_no_local === false || l.checkout_endereco) && (
@@ -2116,7 +2116,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
                   <label className={labelCls} htmlFor="e-plano">Tipo do atendimento</label>
                   <select id="e-plano" className={inputCls} value={ed.plano} onChange={(e) => setEd({ ...ed, plano: e.target.value })}>
                     <option value="unimed">Plano Unimed</option>
-                    <option value="beehave">Beehave</option>
+                    <option value="beehave">Outro</option>
                   </select>
                 </div>
               )}
