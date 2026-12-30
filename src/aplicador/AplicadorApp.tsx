@@ -702,6 +702,9 @@ const MODELOS_FICHA = {
   supervisor: { arquivo: '/fichas/frequencia-supervisao.pdf', nome: 'Supervisão', codigo: '40042001' },
 } as const;
 type PapelFicha = keyof typeof MODELOS_FICHA;
+// Tipo do atendimento: pelo plano Unimed ou particular da Beehave (cada um tem a sua ficha)
+type PlanoAtendimento = 'unimed' | 'beehave';
+const NOME_PLANO: Record<PlanoAtendimento, string> = { unimed: 'Unimed', beehave: 'Beehave' };
 const ATIVIDADES_PADRAO = ['Reunião com família', 'Reunião com profissional', 'Reunião com escola'];
 
 // Posições (em pontos do PDF, a partir do topo) medidas nos modelos
@@ -858,17 +861,34 @@ async function gerarFichaPdf(dados: DadosFicha, papel: PapelFicha): Promise<Uint
   return saida.save();
 }
 
+// Períodos da ficha: Beehave = do dia 1 ao fim do mês; Unimed = do dia 26 ao dia 25 do mês seguinte.
+// No caso da Unimed, ano/mes indicam o mês em que o período TERMINA (dia 25).
+function periodosFicha(plano: PlanoAtendimento): { ano: number; mes: number; nome: string }[] {
+  const hoje = new Date();
+  const lista: { ano: number; mes: number; nome: string }[] = [];
+  const dd = (n: number) => String(n).padStart(2, '0');
+  // Unimed: a partir do dia 26 já vale o período que termina no mês seguinte
+  const base = plano === 'unimed' && hoje.getDate() >= 26 ? 1 : 0;
+  for (let i = 0; i < 6; i++) {
+    const fim = new Date(hoje.getFullYear(), hoje.getMonth() + base - i, 1);
+    if (plano === 'unimed') {
+      const ini = new Date(fim.getFullYear(), fim.getMonth() - 1, 1);
+      lista.push({
+        ano: fim.getFullYear(), mes: fim.getMonth() + 1,
+        nome: `26/${dd(ini.getMonth() + 1)}/${ini.getFullYear()} a 25/${dd(fim.getMonth() + 1)}/${fim.getFullYear()}`,
+      });
+    } else {
+      const nome = fim.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+      lista.push({ ano: fim.getFullYear(), mes: fim.getMonth() + 1, nome: nome.charAt(0).toUpperCase() + nome.slice(1) });
+    }
+  }
+  return lista;
+}
+
 function FichaFrequencia({ papel }: { papel: PapelFicha }) {
   const modelo = MODELOS_FICHA[papel];
-  const meses = (() => {
-    const hoje = new Date(); const lista: { ano: number; mes: number; nome: string }[] = [];
-    for (let i = 0; i < 6; i++) {
-      const d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1);
-      const nome = d.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
-      lista.push({ ano: d.getFullYear(), mes: d.getMonth() + 1, nome: nome.charAt(0).toUpperCase() + nome.slice(1) });
-    }
-    return lista;
-  })();
+  const [plano, setPlano] = useState<PlanoAtendimento>('unimed');
+  const meses = periodosFicha(plano);
   const [mesSel, setMesSel] = useState(`${meses[0].ano}-${meses[0].mes}`);
   const [aprendentes, setAprendentes] = useState<{ crianca_id: number; nome: string; qtd: number }[]>([]);
   const [crianca, setCrianca] = useState('');
@@ -878,22 +898,22 @@ function FichaFrequencia({ papel }: { papel: PapelFicha }) {
   const [ano, mes] = mesSel.split('-').map(Number);
 
   useEffect(() => {
-    setCrianca(''); setDados(null); setErro('');
-    supabase.rpc('aplicador_ficha_aprendentes', { p_ano: ano, p_mes: mes }).then(({ data, error }) => {
+    setCrianca(''); setDados(null); setErro(''); setAprendentes([]);
+    supabase.rpc('aplicador_ficha_aprendentes', { p_plano: plano, p_ano: ano, p_mes: mes }).then(({ data, error }) => {
       if (error) { setErro(explicarErro('carregar as aprendentes do mês', error)); return; }
       const lista = (data ?? []) as { crianca_id: number; nome: string; qtd: number }[];
       setAprendentes(lista);
       if (lista.length === 1) setCrianca(String(lista[0].crianca_id));
     });
-  }, [ano, mes]);
+  }, [plano, ano, mes]);
 
   useEffect(() => {
     if (!crianca) { setDados(null); return; }
-    supabase.rpc('aplicador_ficha_dados', { p_crianca_id: Number(crianca), p_ano: ano, p_mes: mes }).then(({ data, error }) => {
+    supabase.rpc('aplicador_ficha_dados', { p_plano: plano, p_crianca_id: Number(crianca), p_ano: ano, p_mes: mes }).then(({ data, error }) => {
       if (error) { setErro(explicarErro('carregar os atendimentos do mês', error)); return; }
       setDados(data as DadosFicha);
     });
-  }, [crianca, ano, mes]);
+  }, [plano, crianca, ano, mes]);
 
   const totalMin = dados ? dados.atendimentos.reduce((t, a) => t + minutosDoAtendimento(a), 0) : 0;
 
@@ -903,7 +923,7 @@ function FichaFrequencia({ papel }: { papel: PapelFicha }) {
     try {
       const bytes = await gerarFichaPdf(dados, papel);
       const blob = new Blob([bytes as BlobPart], { type: 'application/pdf' });
-      const nomeArq = `Frequencia_${semAcento(modelo.nome)}_${semAcento(dados.crianca).replace(/\s+/g, '_')}_${ano}-${String(mes).padStart(2, '0')}.pdf`;
+      const nomeArq = `Frequencia_${semAcento(modelo.nome)}_${NOME_PLANO[plano]}_${semAcento(dados.crianca).replace(/\s+/g, '_')}_${ano}-${String(mes).padStart(2, '0')}.pdf`;
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob); a.download = nomeArq; a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -921,7 +941,20 @@ function FichaFrequencia({ papel }: { papel: PapelFicha }) {
       <p className="mb-4 text-sm text-gray-500">Gera a ficha do mês já preenchida, pronta para imprimir e colher as assinaturas.</p>
       <div className="space-y-3">
         <div>
-          <label htmlFor="ficha-mes" className={labelCls}>Mês</label>
+          <p className={labelCls}>Ficha de qual atendimento?</p>
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Tipo de atendimento da ficha">
+            {(['unimed', 'beehave'] as PlanoAtendimento[]).map((t) => (
+              <button key={t} type="button" role="radio" aria-checked={plano === t}
+                onClick={() => { if (t === plano) return; setPlano(t); const m = periodosFicha(t)[0]; setMesSel(`${m.ano}-${m.mes}`); }}
+                className={`rounded-xl border-2 px-3 py-2.5 text-sm font-semibold transition ${plano === t ? 'border-gray-900 bg-amber-50 text-gray-900 ring-4 ring-amber-100' : 'border-gray-200 bg-white text-gray-700 hover:border-amber-300'}`}>
+                {t === 'unimed' ? 'Plano Unimed' : 'Beehave'}
+                <span className="block text-xs font-normal text-gray-500">{t === 'unimed' ? 'do dia 26 ao dia 25' : 'do dia 1 ao fim do mês'}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <label htmlFor="ficha-mes" className={labelCls}>{plano === 'unimed' ? 'Período' : 'Mês'}</label>
           <select id="ficha-mes" className={inputCls} value={mesSel} onChange={(e) => setMesSel(e.target.value)}>
             {meses.map((m) => <option key={`${m.ano}-${m.mes}`} value={`${m.ano}-${m.mes}`}>{m.nome}</option>)}
           </select>
@@ -929,15 +962,15 @@ function FichaFrequencia({ papel }: { papel: PapelFicha }) {
         <div>
           <label htmlFor="ficha-cr" className={labelCls}>Aprendente</label>
           <select id="ficha-cr" className={inputCls} value={crianca} onChange={(e) => setCrianca(e.target.value)} disabled={aprendentes.length === 0}>
-            <option value="">{aprendentes.length === 0 ? 'Nenhum atendimento finalizado neste mês' : 'Selecione'}</option>
+            <option value="">{aprendentes.length === 0 ? `Nenhum atendimento ${plano === 'unimed' ? 'pelo plano' : 'Beehave'} finalizado neste ${plano === 'unimed' ? 'período' : 'mês'}` : 'Selecione'}</option>
             {aprendentes.map((a) => <option key={a.crianca_id} value={a.crianca_id}>{a.nome} ({a.qtd})</option>)}
           </select>
         </div>
         <AvisoErro texto={erro} />
         {dados && (
           <div className="rounded-xl bg-gray-50 p-3 text-sm text-gray-700 ring-1 ring-gray-100">
-            <p><strong>Ficha de {modelo.nome}</strong> · código {modelo.codigo}</p>
-            <p className="mt-1">{dados.atendimentos.length} atendimento(s) · {horasTexto(totalMin)} no mês</p>
+            <p><strong>Ficha de {modelo.nome} · {plano === 'unimed' ? 'Plano Unimed' : 'Beehave'}</strong></p>
+            <p className="mt-1">{dados.atendimentos.length} atendimento(s) · {horasTexto(totalMin)} no {plano === 'unimed' ? 'período' : 'mês'}</p>
             <p className="mt-1 text-xs text-gray-500">Responsável, senha de autorização, observações e assinaturas ficam em branco para preencher à mão.</p>
           </div>
         )}
@@ -1100,6 +1133,37 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   const [sessao, setSessao] = useState<Sessao | null>(null);
   const [feitos, setFeitos] = useState<Feito[]>([]);
   const [localSel, setLocalSel] = useState<number | null>(null);
+  // Plano Unimed ou Beehave (obrigatório no check-in). Já vem marcada a última escolha feita com a aprendente.
+  const [plano, setPlano] = useState<PlanoAtendimento | ''>('');
+  const chavePlano = (criancaId: number) => `beehave_plano_${perfil.id}_${criancaId}`;
+  function ultimoPlano(criancaId: number): PlanoAtendimento | '' {
+    try {
+      const v = localStorage.getItem(chavePlano(criancaId));
+      return v === 'unimed' || v === 'beehave' ? v : '';
+    } catch { return ''; }
+  }
+  // Grava no atendimento que acabou de começar se ele é pelo plano ou Beehave
+  async function salvarPlano(criancaId: number): Promise<string> {
+    if (!plano) return '';
+    try { localStorage.setItem(chavePlano(criancaId), plano); } catch { /* sem problema */ }
+    const { error } = await supabase.rpc('aplicador_definir_plano', { p_plano: plano });
+    return error ? ' Atenção: não foi possível marcar se é Unimed ou Beehave. Avise o administrador.' : '';
+  }
+  function EscolhaPlano() {
+    return (
+      <div className="rounded-xl bg-white p-3 ring-1 ring-amber-200">
+        <p className="mb-2 text-sm font-semibold text-gray-900">Este atendimento é:</p>
+        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Tipo do atendimento">
+          {(['unimed', 'beehave'] as PlanoAtendimento[]).map((t) => (
+            <button key={t} type="button" role="radio" aria-checked={plano === t} onClick={() => { setPlano(t); setErro(''); }}
+              className={`rounded-xl border-2 px-3 py-2 text-sm font-semibold transition ${plano === t ? 'border-gray-900 bg-amber-50 text-gray-900 ring-4 ring-amber-100' : 'border-gray-200 bg-white text-gray-700 hover:border-amber-300'}`}>
+              {t === 'unimed' ? 'Plano Unimed' : 'Beehave'}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
   const [camera, setCamera] = useState<null | 'in' | 'novo' | 'out'>(null);
   const [resumo, setResumo] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1236,9 +1300,11 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
         p_local_id: localSel, p_lat: pos.lat, p_lng: pos.lng, p_prec: pos.prec, p_foto: caminho,
       });
       if (error) throw new Error(explicarErro('registrar no sistema', error));
+      const avisoPlano = await salvarPlano(locais.find((l) => l.id === localSel)?.crianca_id ?? 0);
       const dentro = (data as { checkin_no_local: boolean }).checkin_no_local;
-      setInfo(dentro ? 'Chegada registrada. Presença validada no local.' : 'Chegada registrada, mas você está fora do local cadastrado. O atendimento será sinalizado para revisão.');
+      setInfo((dentro ? 'Chegada registrada. Presença validada no local.' : 'Chegada registrada, mas você está fora do local cadastrado. O atendimento será sinalizado para revisão.') + avisoPlano);
       setLocalSel(null);
+      setPlano('');
       await carregar();
     } catch (e) {
       setInfo('');
@@ -1267,8 +1333,10 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
         p_lat: pos.lat, p_lng: pos.lng, p_prec: pos.prec, p_foto: caminho,
       });
       if (error) throw new Error(explicarErro('registrar no sistema', error));
-      setInfo('Chegada registrada. A localização foi enviada ao administrador para aprovação. Seu atendimento já pode seguir normalmente.');
+      const avisoPlano = await salvarPlano(Number(nCrianca));
+      setInfo('Chegada registrada. A localização foi enviada ao administrador para aprovação. Seu atendimento já pode seguir normalmente.' + avisoPlano);
       setNovoAberto(false);
+      setPlano('');
       setNCrianca('');
       setNDesc('');
       setNEnd('');
@@ -1301,6 +1369,10 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       setErro('Preencha o número do endereço. Se não tiver número, escreva s/n.');
       return;
     }
+    if (!plano) {
+      setErro('Marque se o atendimento é pelo Plano Unimed ou Beehave.');
+      return;
+    }
     setErro('');
     setInfo('');
     setCamera('novo');
@@ -1318,19 +1390,17 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       const base = { p_lat: pos.lat, p_lng: pos.lng, p_prec: pos.prec, p_foto: caminho, p_resumo: resumo };
       const endereco = outroFim && fim.rua.trim() ? fim.texto : null;
       const atividade = pedeAtividade ? (ativ === 'Outros' ? ativOutro.trim() : ativ).slice(0, 80) || null : null;
-      // Tenta com tudo; se o banco ainda não aceitar algum campo novo, finaliza mesmo assim sem ele
-      const tentativas: Record<string, unknown>[] = [
-        { ...base, ...(endereco ? { p_endereco: endereco } : {}), ...(atividade ? { p_atividade: atividade } : {}) },
-        { ...base, ...(endereco ? { p_endereco: endereco } : {}) },
-        base,
-      ];
-      let error: { message: string } | null = null;
-      for (let i = 0; i < tentativas.length; i++) {
-        if (i > 0 && JSON.stringify(tentativas[i]) === JSON.stringify(tentativas[i - 1])) continue;
-        ({ error } = await supabase.rpc('aplicador_checkout', tentativas[i]));
-        if (!error || !/p_endereco|p_atividade|function|schema cache/i.test(error.message)) break;
+      let { error } = await supabase.rpc('aplicador_checkout', endereco ? { ...base, p_endereco: endereco } : base);
+      // Se o banco ainda não aceita o endereço da saída, finaliza mesmo assim, sem ele
+      if (error && endereco && /p_endereco|function|schema cache/i.test(error.message)) {
+        ({ error } = await supabase.rpc('aplicador_checkout', base));
       }
       if (error) throw new Error(explicarErro('registrar no sistema', error));
+      // Guarda a atividade desenvolvida no atendimento que acabou de ser finalizado (vai para a ficha)
+      if (atividade) {
+        const { error: eAtiv } = await supabase.rpc('aplicador_salvar_atividade', { p_atividade: atividade });
+        if (eAtiv) console.warn('Atividade não registrada:', eAtiv.message);
+      }
       setResumo('');
       setAtiv(''); setAtivOutro('');
       setOutroFim(false);
@@ -1465,7 +1535,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                     <p className="mb-2 px-1 font-semibold text-gray-900">{c.nome}</p>
                     <div className="space-y-2">
                       {locaisDela.map((l) => (
-                        <button key={l.id} type="button" onClick={() => { setLocalSel(l.id); setNovoAberto(false); }}
+                        <button key={l.id} type="button" onClick={() => { if (localSel !== l.id) setPlano(ultimoPlano(c.id)); setLocalSel(l.id); setNovoAberto(false); }}
                           className={`block w-full rounded-xl border-2 p-3 text-left transition ${localSel === l.id ? 'border-gray-900 bg-amber-50 ring-4 ring-amber-100' : 'border-gray-200 bg-white hover:border-amber-300'}`}>
                           <span className="font-medium text-gray-900">{l.descricao}</span>
                           <span className="block text-sm text-gray-500">
@@ -1473,13 +1543,15 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                           </span>
                         </button>
                       ))}
+                      {/* Logo depois de escolher a aprendente (pelo local): plano ou Beehave */}
+                      {!formAberto && locaisDela.some((l) => l.id === localSel) && <EscolhaPlano />}
                       {locaisDela.length === 0 && !formAberto && (
                         <p className="px-1 text-sm text-amber-800">Ainda não tem local cadastrado.</p>
                       )}
 
                       {!formAberto ? (
                         <button type="button"
-                          onClick={() => { setErro(''); setInfo(''); setLocalSel(null); setNCrianca(String(c.id)); setNDesc(''); setNEnd(''); setNObs(''); setEndRua(''); setEndNum(''); setEndBairro(''); setEndCidade(''); setMapaInicio(null); setNovoAberto(true); buscarEndereco(); }}
+                          onClick={() => { setErro(''); setInfo(''); setLocalSel(null); setNCrianca(String(c.id)); setNDesc(''); setNEnd(''); setNObs(''); setEndRua(''); setEndNum(''); setEndBairro(''); setEndCidade(''); setMapaInicio(null); setPlano(ultimoPlano(c.id)); setNovoAberto(true); buscarEndereco(); }}
                           className="w-full rounded-xl border-2 border-dashed border-amber-300 bg-white px-3 py-2.5 text-left text-sm font-medium text-amber-900 transition hover:border-amber-400 hover:bg-amber-50">
                           + {locaisDela.length === 0 ? 'Cadastrar o local onde estou' : 'Estou em outro lugar (casa, praça, shopping…)'}
                         </button>
@@ -1488,6 +1560,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                           <p className="text-sm text-gray-600">
                             Sua localização atual e a selfie vão para o administrador aprovar este local. O atendimento já começa normalmente.
                           </p>
+                          <EscolhaPlano />
                           <fieldset>
                             <legend className={labelCls}>Que lugar é este?</legend>
                             <div className="flex flex-wrap gap-2">
@@ -1550,7 +1623,10 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
               })}
 
               {locais.length > 0 && !novoAberto && (
-                <button className={`${btnCls} mt-2 w-full`} disabled={localSel === null} onClick={() => { setErro(''); setInfo(''); setCamera('in'); }}>
+                <button className={`${btnCls} mt-2 w-full`} disabled={localSel === null} onClick={() => {
+                  if (!plano) { setErro('Marque se o atendimento é pelo Plano Unimed ou Beehave.'); return; }
+                  setErro(''); setInfo(''); setCamera('in');
+                }}>
                   {localSel === null ? 'Escolha o local acima' : 'Cheguei ao local'}
                 </button>
               )}
@@ -1748,6 +1824,7 @@ interface Linha {
   checkin_dist_m: number | null;
   checkout_dist_m: number | null;
   checkout_endereco?: string | null;
+  plano?: string | null;
   resumo: string | null;
   observacao_admin: string | null;
   checkin_foto: string | null;
@@ -1763,6 +1840,7 @@ interface Edicao {
   resumo: string;
   checkin_em: string;
   checkout_em: string;
+  plano?: string;
 }
 interface Opcao { id: string | number; nome: string }
 
@@ -1855,6 +1933,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
     setEd({
       id: l.id, status: l.status, observacao: l.observacao_admin ?? '', resumo: l.resumo ?? '',
       checkin_em: paraInputLocal(l.checkin_em), checkout_em: paraInputLocal(l.checkout_em),
+      ...(l.plano ? { plano: l.plano } : {}),
     });
   }
 
@@ -1866,6 +1945,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
       resumo: ed.resumo || null,
       checkin_em: new Date(ed.checkin_em).toISOString(),
       checkout_em: ed.checkout_em ? new Date(ed.checkout_em).toISOString() : null,
+      ...(ed.plano ? { plano: ed.plano } : {}),
     }).eq('id', ed.id);
     if (error) { setMsg(error.message); return; }
     setMsg('Alteração salva (e registrada na auditoria).');
@@ -1989,6 +2069,11 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
             Chegada: {l.checkin_no_local ? 'no local' : 'fora do local'}{l.checkin_dist_m !== null && ` (${Math.round(l.checkin_dist_m)} m)`} ·
             Saída: {l.checkout_no_local === null ? '—' : l.checkout_no_local ? 'no local' : 'em outro local'}{l.checkout_dist_m !== null && ` (${Math.round(l.checkout_dist_m)} m do local de chegada)`}
           </p>
+          {l.plano && (
+            <p className={`mt-1 mr-1 inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${l.plano === 'unimed' ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : 'bg-amber-50 text-amber-900 ring-amber-200'}`}>
+              {l.plano === 'unimed' ? 'Plano Unimed' : 'Beehave'}
+            </p>
+          )}
           {(l.checkout_no_local === false || l.checkout_endereco) && (
             <p className="mt-1 inline-block rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-200">
               Começou em {l.aplicador_locais?.descricao ?? 'um local'} e terminou em {l.checkout_endereco || 'outro local'}
@@ -2026,6 +2111,15 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
                   <input id="e-out" type="datetime-local" className={inputCls} value={ed.checkout_em} onChange={(e) => setEd({ ...ed, checkout_em: e.target.value })} />
                 </div>
               </div>
+              {ed.plano && (
+                <div>
+                  <label className={labelCls} htmlFor="e-plano">Tipo do atendimento</label>
+                  <select id="e-plano" className={inputCls} value={ed.plano} onChange={(e) => setEd({ ...ed, plano: e.target.value })}>
+                    <option value="unimed">Plano Unimed</option>
+                    <option value="beehave">Beehave</option>
+                  </select>
+                </div>
+              )}
               <div>
                 <label className={labelCls} htmlFor="e-res">Resumo (máx. 400)</label>
                 <textarea id="e-res" rows={3} maxLength={400} className={inputCls} value={ed.resumo} onChange={(e) => setEd({ ...ed, resumo: e.target.value })} />
