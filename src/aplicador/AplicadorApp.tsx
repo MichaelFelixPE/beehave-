@@ -715,6 +715,7 @@ const LAYOUT_RETRATO = {
   total: { x: 186, y: 675.5 },
   campos: {
     aprendente: { x: 174, y: 63, max: 370 }, profissional: { x: 173, y: 104.5, max: 195 },
+    senha: { x: 488, y: 104.5, max: 58 },
     casa: { x: 126, y: 125, max: 415 }, clinica: { x: 134, y: 145.8, max: 405 }, escola: { x: 133, y: 166.4, max: 405 },
   } as Record<string, { x: number; y: number; max: number }>,
 };
@@ -725,6 +726,7 @@ const LAYOUT_PAISAGEM = {
   total: { x: 164, y: 441.5 },
   campos: {
     aprendente: { x: 201, y: 102.3, max: 395 }, profissional: { x: 196, y: 140.2, max: 600 },
+    senha: { x: 720, y: 121.3, max: 76 },
     casa: { x: 149, y: 159.2, max: 320 }, escola: { x: 518, y: 159.2, max: 280 },
     clinica: { x: 157, y: 178.2, max: 310 }, outros: { x: 503, y: 178.2, max: 295 },
   } as Record<string, { x: number; y: number; max: number }>,
@@ -732,6 +734,7 @@ const LAYOUT_PAISAGEM = {
 
 interface DadosFicha {
   crianca: string; profissional: string; papel: Papel;
+  senha?: string | null; // senha de autorização da Unimed do período (só na ficha Unimed)
   locais: { descricao: string; endereco: string }[];
   atendimentos: { checkin_em: string; checkout_em: string | null; duracao_min: number | null; local_descricao: string | null; atividade: string | null }[];
 }
@@ -831,6 +834,7 @@ async function gerarFichaPdf(dados: DadosFicha, papel: PapelFicha): Promise<Uint
     escrever(pg, grupos.escola.join(' / '), c.escola.x, c.escola.y, c.escola.max, 10);
     escrever(pg, grupos.clinica.join(' / '), c.clinica.x, c.clinica.y, c.clinica.max, 10);
     if (c.outros) escrever(pg, grupos.outros.join(' / '), c.outros.x, c.outros.y, c.outros.max, 10);
+    if (dados.senha) escrever(pg, dados.senha, c.senha.x, c.senha.y, c.senha.max, 10);
 
     lista.slice(pi * porPagina, (pi + 1) * porPagina).forEach((a, i) => {
       const yMeio = (L.linhas[i] + L.linhas[i + 1]) / 2 + 3;
@@ -916,9 +920,11 @@ function FichaFrequencia({ papel }: { papel: PapelFicha }) {
   }, [plano, crianca, ano, mes]);
 
   const totalMin = dados ? dados.atendimentos.reduce((t, a) => t + minutosDoAtendimento(a), 0) : 0;
+  // Ficha Unimed só é liberada depois que o administrador cadastra a senha de autorização do período
+  const faltaSenha = plano === 'unimed' && !!dados && !dados.senha;
 
   async function baixar() {
-    if (!dados) return;
+    if (!dados || faltaSenha) return;
     setGerando(true); setErro('');
     try {
       const bytes = await gerarFichaPdf(dados, papel);
@@ -971,11 +977,22 @@ function FichaFrequencia({ papel }: { papel: PapelFicha }) {
           <div className="rounded-xl bg-gray-50 p-3 text-sm text-gray-700 ring-1 ring-gray-100">
             <p><strong>Ficha de {modelo.nome} · {plano === 'unimed' ? 'Plano Unimed' : 'Outro'}</strong></p>
             <p className="mt-1">{dados.atendimentos.length} atendimento(s) · {horasTexto(totalMin)} no {plano === 'unimed' ? 'período' : 'mês'}</p>
-            <p className="mt-1 text-xs text-gray-500">Responsável, senha de autorização, observações e assinaturas ficam em branco para preencher à mão.</p>
+            {plano === 'unimed' && dados.senha && <p className="mt-1">Senha de autorização: <strong>{dados.senha}</strong></p>}
+            <p className="mt-1 text-xs text-gray-500">
+              {plano === 'unimed'
+                ? 'Responsável, observações e assinaturas ficam em branco para preencher à mão.'
+                : 'Responsável, senha de autorização, observações e assinaturas ficam em branco para preencher à mão.'}
+            </p>
           </div>
         )}
-        <button type="button" className={`${btnCls} w-full`} disabled={!dados || dados.atendimentos.length === 0 || gerando} onClick={baixar}>
-          {gerando ? 'Gerando…' : '⬇ Baixar ficha (PDF)'}
+        {faltaSenha && (
+          <div role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-300">
+            <p className="font-semibold">🔒 Ficha bloqueada: falta a senha de autorização</p>
+            <p className="mt-1">A senha da Unimed de {dados?.crianca} para este período ainda não foi cadastrada. Fale com o administrador para liberar a ficha.</p>
+          </div>
+        )}
+        <button type="button" className={`${btnCls} w-full`} disabled={!dados || dados.atendimentos.length === 0 || gerando || faltaSenha} onClick={baixar}>
+          {gerando ? 'Gerando…' : faltaSenha ? '🔒 Aguardando a senha do administrador' : '⬇ Baixar ficha (PDF)'}
         </button>
       </div>
     </div>
@@ -1769,7 +1786,7 @@ function EquipeAtendimentos() {
 }
 
 // ===== AdminPanel.tsx =====
-type Aba = 'atendimentos' | 'locais' | 'aplicadores' | 'criancas' | 'atribuicoes' | 'equipes';
+type Aba = 'atendimentos' | 'locais' | 'aplicadores' | 'criancas' | 'atribuicoes' | 'equipes' | 'senhas';
 
 function AdminPanel({ perfil }: { perfil: Perfil }) {
   const leitura = perfil.papel !== 'admin' && perfil.papel !== 'aplicador';
@@ -1788,6 +1805,7 @@ function AdminPanel({ perfil }: { perfil: Perfil }) {
         { id: 'criancas', nome: 'Aprendentes e locais' },
         { id: 'atribuicoes', nome: 'Atribuições' },
         { id: 'equipes', nome: 'Equipes' },
+        { id: 'senhas', nome: 'Senhas Unimed' },
       ];
   const [aba, setAba] = useState<Aba>('atendimentos');
   useEffect(() => { contarPendentes(); }, [contarPendentes, aba]);
@@ -1808,6 +1826,104 @@ function AdminPanel({ perfil }: { perfil: Perfil }) {
       {aba === 'criancas' && <AbaCriancas />}
       {aba === 'atribuicoes' && <AbaAtribuicoes />}
       {aba === 'equipes' && <AbaEquipes />}
+      {aba === 'senhas' && <AbaSenhasUnimed />}
+    </div>
+  );
+}
+
+/* ====================== SENHAS UNIMED ====================== */
+// Uma senha de autorização por aprendente para cada período da Unimed (dia 26 ao dia 25).
+// Vale para as 3 fichas (aplicação, coordenação e supervisão) e sai automaticamente no PDF.
+function AbaSenhasUnimed() {
+  const periodos = periodosFicha('unimed');
+  const [perSel, setPerSel] = useState(`${periodos[0].ano}-${periodos[0].mes}`);
+  const [ano, mes] = perSel.split('-').map(Number);
+  const [criancas, setCriancas] = useState<Opcao[]>([]);
+  const [salvas, setSalvas] = useState<Record<string, string>>({});
+  const [campos, setCampos] = useState<Record<string, string>>({});
+  const [erro, setErro] = useState('');
+  const [msg, setMsg] = useState('');
+  const [salvando, setSalvando] = useState('');
+  const [tentativa, setTentativa] = useState(0);
+
+  useEffect(() => {
+    setErro(''); setMsg('');
+    Promise.all([
+      supabase.from('aplicador_criancas').select('id, nome').order('nome'),
+      supabase.from('aplicador_senhas_unimed').select('crianca_id, senha').eq('ano', ano).eq('mes', mes),
+    ]).then(([c, sn]) => {
+      const f = c.error ?? sn.error;
+      if (f) setErro(explicarErro('carregar as senhas da Unimed', f));
+      setCriancas((c.data ?? []) as Opcao[]);
+      const m: Record<string, string> = {};
+      for (const x of (sn.data ?? []) as { crianca_id: number; senha: string }[]) m[String(x.crianca_id)] = x.senha;
+      setSalvas(m); setCampos(m);
+    });
+  }, [ano, mes, tentativa]);
+
+  async function salvar(id: string, nome: string) {
+    const senha = (campos[id] ?? '').trim();
+    setMsg(''); setErro('');
+    setSalvando(id);
+    const { error } = senha
+      ? await supabase.from('aplicador_senhas_unimed').upsert({ crianca_id: Number(id), ano, mes, senha: senha.slice(0, 40) }, { onConflict: 'crianca_id,ano,mes' })
+      : await supabase.from('aplicador_senhas_unimed').delete().eq('crianca_id', Number(id)).eq('ano', ano).eq('mes', mes);
+    setSalvando('');
+    if (error) { setErro(explicarErro('salvar a senha', error)); return; }
+    setSalvas((atual) => {
+      const n = { ...atual };
+      if (senha) n[id] = senha.slice(0, 40); else delete n[id];
+      return n;
+    });
+    setMsg(senha ? `Senha de ${nome} salva. A ficha Unimed deste período já está liberada.` : `Senha de ${nome} apagada. A ficha deste período voltou a ficar bloqueada.`);
+  }
+
+  const faltando = criancas.filter((c) => !salvas[String(c.id)]).length;
+  const nomePer = periodos.find((x) => `${x.ano}-${x.mes}` === perSel)?.nome ?? '';
+
+  return (
+    <div className="space-y-4">
+      <div className={`${cardCls} space-y-3`}>
+        <div>
+          <h2 className="text-lg font-bold text-gray-900">Senhas de autorização da Unimed</h2>
+          <p className="text-sm text-gray-500">Todo mês, cadastre a senha de cada aprendente. Sem a senha, a ficha Unimed do período fica bloqueada para os profissionais.</p>
+        </div>
+        <div>
+          <label htmlFor="sn-per" className={labelCls}>Período</label>
+          <select id="sn-per" className={inputCls} value={perSel} onChange={(e) => setPerSel(e.target.value)}>
+            {periodos.map((x) => <option key={`${x.ano}-${x.mes}`} value={`${x.ano}-${x.mes}`}>{x.nome}</option>)}
+          </select>
+        </div>
+        {criancas.length > 0 && (
+          <p className={`rounded-xl p-3 text-sm font-medium ${faltando ? 'bg-amber-50 text-amber-900 ring-1 ring-amber-200' : 'bg-green-50 text-green-800 ring-1 ring-green-200'}`}>
+            {faltando ? `Faltam ${faltando} senha(s) em ${nomePer}.` : `Todas as senhas de ${nomePer} estão cadastradas.`}
+          </p>
+        )}
+      </div>
+      <AvisoErro texto={erro} onTentar={() => setTentativa((t) => t + 1)} />
+      {msg && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{msg}</p>}
+      <div className={cardCls}>
+        {criancas.length === 0 && <p className="text-sm text-gray-600">Nenhuma aprendente cadastrada.</p>}
+        {criancas.map((c) => {
+          const id = String(c.id);
+          const tem = !!salvas[id];
+          const mudou = (campos[id] ?? '').trim() !== (salvas[id] ?? '');
+          return (
+            <div key={id} className={`flex flex-wrap items-center gap-2 border-t border-gray-100 py-3 first:border-0 ${tem ? '' : '-mx-2 rounded-xl bg-amber-50/70 px-2'}`}>
+              <div className="min-w-[10rem] flex-1">
+                <p className="font-semibold text-gray-900">{c.nome}</p>
+                <p className={`text-xs ${tem ? 'text-green-700' : 'font-medium text-amber-800'}`}>{tem ? '✓ Ficha liberada' : 'Falta a senha'}</p>
+              </div>
+              <label htmlFor={`sn-${id}`} className="sr-only">Senha de {c.nome}</label>
+              <input id={`sn-${id}`} maxLength={40} className={`${inputCls} !w-40`} value={campos[id] ?? ''} placeholder="Senha"
+                onChange={(e) => setCampos({ ...campos, [id]: e.target.value })} />
+              <button type="button" className={btnCls} disabled={!mudou || salvando === id} onClick={() => salvar(id, c.nome)}>
+                {salvando === id ? 'Salvando…' : 'Salvar'}
+              </button>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
