@@ -694,6 +694,261 @@ function MapaEndereco({ inicio, onPonto }: { inicio: { lat: number; lng: number;
   );
 }
 
+// ===== Ficha de frequência (PDF preenchido sobre os modelos oficiais da Beehave) =====
+// >>> Os 3 modelos ficam na pasta public/fichas do projeto. Os códigos já vêm impressos neles.
+const MODELOS_FICHA = {
+  aplicador: { arquivo: '/fichas/frequencia-aplicacao.pdf', nome: 'Aplicação', codigo: '40042002' },
+  coordenador: { arquivo: '/fichas/frequencia-coordenacao.pdf', nome: 'Coordenação', codigo: '40044055' },
+  supervisor: { arquivo: '/fichas/frequencia-supervisao.pdf', nome: 'Supervisão', codigo: '40042001' },
+} as const;
+type PapelFicha = keyof typeof MODELOS_FICHA;
+const ATIVIDADES_PADRAO = ['Reunião com família', 'Reunião com profissional', 'Reunião com escola'];
+
+// Posições (em pontos do PDF, a partir do topo) medidas nos modelos
+const LAYOUT_RETRATO = {
+  altura: 841.9, atividade: false,
+  colunas: [49.5, 113.0, 155.5, 191.0, 226.5, 361.5],
+  linhas: [230.0, 243.0, 256.5, 269.5, 282.5, 296.0, 309.0, 322.0, 335.5, 348.5, 361.5, 374.5, 388.0, 401.0, 414.0, 427.5, 440.5, 453.5, 467.0, 480.0, 493.0, 506.0, 519.5, 532.5, 545.5, 559.0, 572.0, 585.0, 598.5, 611.5, 624.5, 638.0, 651.0, 664.0],
+  total: { x: 186, y: 675.5 },
+  campos: {
+    aprendente: { x: 174, y: 63, max: 370 }, profissional: { x: 173, y: 104.5, max: 195 },
+    casa: { x: 126, y: 125, max: 415 }, clinica: { x: 134, y: 145.8, max: 405 }, escola: { x: 133, y: 166.4, max: 405 },
+  } as Record<string, { x: number; y: number; max: number }>,
+};
+const LAYOUT_PAISAGEM = {
+  altura: 595.3, atividade: true,
+  colunas: [71.0, 136.0, 191.0, 248.5, 304.5, 389.5, 581.0],
+  linhas: [242.0, 261.0, 280.0, 299.0, 318.0, 337.5, 356.5, 375.5, 393.5, 411.5, 430.0],
+  total: { x: 164, y: 441.5 },
+  campos: {
+    aprendente: { x: 201, y: 102.3, max: 395 }, profissional: { x: 196, y: 140.2, max: 600 },
+    casa: { x: 149, y: 159.2, max: 320 }, escola: { x: 518, y: 159.2, max: 280 },
+    clinica: { x: 157, y: 178.2, max: 310 }, outros: { x: 503, y: 178.2, max: 295 },
+  } as Record<string, { x: number; y: number; max: number }>,
+};
+
+interface DadosFicha {
+  crianca: string; profissional: string; papel: Papel;
+  locais: { descricao: string; endereco: string }[];
+  atendimentos: { checkin_em: string; checkout_em: string | null; duracao_min: number | null; local_descricao: string | null; atividade: string | null }[];
+}
+
+// Tipo do local pelo nome: "Casa da avó" -> Casa, "Colégio X" -> Escola, "Praça – Centro" -> Praça
+function tipoDoLocal(descricao: string | null): 'Casa' | 'Escola' | 'Clínica' | string {
+  if (!descricao) return '';
+  const d = semAcento(descricao);
+  if (d.includes('casa')) return 'Casa';
+  if (d.includes('escola') || d.includes('colegio')) return 'Escola';
+  if (d.includes('clinica') || d.includes('consultorio')) return 'Clínica';
+  return descricao.split(' – ')[0].trim();
+}
+
+function minutosDoAtendimento(a: DadosFicha['atendimentos'][number]): number {
+  if (a.duracao_min != null) return Math.round(Number(a.duracao_min));
+  if (!a.checkout_em) return 0;
+  return Math.max(0, Math.round((Date.parse(a.checkout_em) - Date.parse(a.checkin_em)) / 60000));
+}
+function horasTexto(min: number): string {
+  const h = Math.floor(min / 60), m = min % 60;
+  return m ? `${h}h${String(m).padStart(2, '0')}` : `${h}h`;
+}
+const FUSO_FICHA = 'America/Recife';
+const dataFicha = (iso: string) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: FUSO_FICHA });
+const horaFicha = (iso: string | null) => iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: FUSO_FICHA }) : '';
+
+// Remove caracteres que a fonte padrão do PDF não consegue escrever (ex.: emoji)
+function textoPdf(t: string): string {
+  return (t ?? '').replace(/[^\u0020-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2026]/g, '').trim();
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type PdfLibGlobal = any;
+let pdfLibPromise: Promise<PdfLibGlobal> | null = null;
+function carregarPdfLib(): Promise<PdfLibGlobal> {
+  const w = window as unknown as { PDFLib?: PdfLibGlobal };
+  if (w.PDFLib) return Promise.resolve(w.PDFLib);
+  if (pdfLibPromise) return pdfLibPromise;
+  pdfLibPromise = new Promise((resolve, reject) => {
+    const js = document.createElement('script');
+    js.src = 'https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js';
+    js.onload = () => resolve((window as unknown as { PDFLib: PdfLibGlobal }).PDFLib);
+    js.onerror = () => { pdfLibPromise = null; reject(new Error('Não foi possível carregar o gerador de PDF. Confira a internet.')); };
+    document.head.appendChild(js);
+  });
+  return pdfLibPromise;
+}
+
+async function gerarFichaPdf(dados: DadosFicha, papel: PapelFicha): Promise<Uint8Array> {
+  const PDFLib = await carregarPdfLib();
+  const modelo = MODELOS_FICHA[papel];
+  const resp = await fetch(modelo.arquivo);
+  if (!resp.ok) throw new Error(`Modelo da ficha não encontrado (${modelo.arquivo}). Coloque o arquivo na pasta public/fichas.`);
+  const tpl = await PDFLib.PDFDocument.load(await resp.arrayBuffer());
+  const saida = await PDFLib.PDFDocument.create();
+  const fonte = await saida.embedFont(PDFLib.StandardFonts.Helvetica);
+  const negrito = await saida.embedFont(PDFLib.StandardFonts.HelveticaBold);
+  const L = papel === 'aplicador' ? LAYOUT_RETRATO : LAYOUT_PAISAGEM;
+
+  // Escreve um texto cabendo na largura: diminui a letra até 6 e, se ainda não couber, corta com "…"
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function escrever(pg: any, bruto: string, x: number, yTopo: number, max: number, tam: number, centro = false, f = fonte) {
+    let t = textoPdf(bruto);
+    if (!t) return;
+    let s = tam;
+    while (s > 6 && f.widthOfTextAtSize(t, s) > max) s -= 0.5;
+    while (t.length > 1 && f.widthOfTextAtSize(t, s) > max) t = t.slice(0, -2) + '…';
+    const w = f.widthOfTextAtSize(t, s);
+    pg.drawText(t, { x: centro ? x - w / 2 : x, y: L.altura - yTopo, size: s, font: f });
+  }
+
+  // Endereços do topo, agrupados pelo tipo do local; dois do mesmo tipo saem separados por "/"
+  const grupos: Record<string, string[]> = { casa: [], escola: [], clinica: [], outros: [] };
+  for (const l of dados.locais) {
+    const tipo = tipoDoLocal(l.descricao);
+    const end = (l.endereco ?? '').trim();
+    if (!end) continue;
+    if (tipo === 'Casa') grupos.casa.push(end);
+    else if (tipo === 'Escola') grupos.escola.push(end);
+    else if (tipo === 'Clínica') grupos.clinica.push(end);
+    else grupos.outros.push(`${tipo}: ${end}`);
+  }
+
+  const porPagina = L.linhas.length - 1;
+  const lista = dados.atendimentos;
+  const paginas = Math.max(1, Math.ceil(lista.length / porPagina));
+  const totalMin = lista.reduce((t, a) => t + minutosDoAtendimento(a), 0);
+
+  for (let pi = 0; pi < paginas; pi++) {
+    const [pg] = await saida.copyPages(tpl, [0]);
+    saida.addPage(pg);
+    const c = L.campos;
+    escrever(pg, dados.crianca, c.aprendente.x, c.aprendente.y, c.aprendente.max, 10);
+    escrever(pg, dados.profissional, c.profissional.x, c.profissional.y, c.profissional.max, 10);
+    escrever(pg, grupos.casa.join(' / '), c.casa.x, c.casa.y, c.casa.max, 10);
+    escrever(pg, grupos.escola.join(' / '), c.escola.x, c.escola.y, c.escola.max, 10);
+    escrever(pg, grupos.clinica.join(' / '), c.clinica.x, c.clinica.y, c.clinica.max, 10);
+    if (c.outros) escrever(pg, grupos.outros.join(' / '), c.outros.x, c.outros.y, c.outros.max, 10);
+
+    lista.slice(pi * porPagina, (pi + 1) * porPagina).forEach((a, i) => {
+      const yMeio = (L.linhas[i] + L.linhas[i + 1]) / 2 + 3;
+      const col = L.colunas;
+      const celula = (ci: number, txt: string) => {
+        const max = col[ci + 1] - col[ci] - 6, meio = (col[ci] + col[ci + 1]) / 2;
+        const t = textoPdf(txt);
+        // Texto longo (ex.: atividade escrita em "Outros"): quebra em duas linhas em vez de ficar minúsculo
+        if (t && fonte.widthOfTextAtSize(t, 7.5) > max) {
+          const palavras = t.split(' '); let l1 = '';
+          while (palavras.length && fonte.widthOfTextAtSize((l1 + ' ' + palavras[0]).trim(), 7) <= max) l1 = (l1 + ' ' + palavras.shift()).trim();
+          escrever(pg, l1, meio, yMeio - 4, max, 7, true);
+          escrever(pg, palavras.join(' '), meio, yMeio + 4, max, 7, true);
+          return;
+        }
+        escrever(pg, txt, meio, yMeio, max, 9, true);
+      };
+      celula(0, dataFicha(a.checkin_em));
+      celula(1, horaFicha(a.checkin_em));
+      celula(2, horaFicha(a.checkout_em));
+      celula(3, horasTexto(minutosDoAtendimento(a)));
+      celula(4, tipoDoLocal(a.local_descricao)); // só o local de início
+      if (L.atividade) celula(5, a.atividade ?? '');
+    });
+
+    if (pi === paginas - 1) escrever(pg, horasTexto(totalMin), L.total.x, L.total.y, 120, 9, false, negrito);
+  }
+  return saida.save();
+}
+
+function FichaFrequencia({ papel }: { papel: PapelFicha }) {
+  const modelo = MODELOS_FICHA[papel];
+  const meses = (() => {
+    const hoje = new Date(); const lista: { ano: number; mes: number; nome: string }[] = [];
+    for (let i = 0; i < 6; i++) {
+      const d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1);
+      const nome = d.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+      lista.push({ ano: d.getFullYear(), mes: d.getMonth() + 1, nome: nome.charAt(0).toUpperCase() + nome.slice(1) });
+    }
+    return lista;
+  })();
+  const [mesSel, setMesSel] = useState(`${meses[0].ano}-${meses[0].mes}`);
+  const [aprendentes, setAprendentes] = useState<{ crianca_id: number; nome: string; qtd: number }[]>([]);
+  const [crianca, setCrianca] = useState('');
+  const [dados, setDados] = useState<DadosFicha | null>(null);
+  const [erro, setErro] = useState('');
+  const [gerando, setGerando] = useState(false);
+  const [ano, mes] = mesSel.split('-').map(Number);
+
+  useEffect(() => {
+    setCrianca(''); setDados(null); setErro('');
+    supabase.rpc('aplicador_ficha_aprendentes', { p_ano: ano, p_mes: mes }).then(({ data, error }) => {
+      if (error) { setErro(explicarErro('carregar as aprendentes do mês', error)); return; }
+      const lista = (data ?? []) as { crianca_id: number; nome: string; qtd: number }[];
+      setAprendentes(lista);
+      if (lista.length === 1) setCrianca(String(lista[0].crianca_id));
+    });
+  }, [ano, mes]);
+
+  useEffect(() => {
+    if (!crianca) { setDados(null); return; }
+    supabase.rpc('aplicador_ficha_dados', { p_crianca_id: Number(crianca), p_ano: ano, p_mes: mes }).then(({ data, error }) => {
+      if (error) { setErro(explicarErro('carregar os atendimentos do mês', error)); return; }
+      setDados(data as DadosFicha);
+    });
+  }, [crianca, ano, mes]);
+
+  const totalMin = dados ? dados.atendimentos.reduce((t, a) => t + minutosDoAtendimento(a), 0) : 0;
+
+  async function baixar() {
+    if (!dados) return;
+    setGerando(true); setErro('');
+    try {
+      const bytes = await gerarFichaPdf(dados, papel);
+      const blob = new Blob([bytes as BlobPart], { type: 'application/pdf' });
+      const nomeArq = `Frequencia_${semAcento(modelo.nome)}_${semAcento(dados.crianca).replace(/\s+/g, '_')}_${ano}-${String(mes).padStart(2, '0')}.pdf`;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = nomeArq; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    } catch (e) {
+      setErro(msgErro(e));
+    } finally {
+      setGerando(false);
+    }
+  }
+
+  return (
+    <div className={`${cardCls} relative overflow-hidden`}>
+      <div className="absolute inset-x-0 top-0 h-1.5" style={{ backgroundColor: AMARELO_MARCA }} />
+      <h2 className="text-lg font-bold text-gray-900">Ficha de frequência</h2>
+      <p className="mb-4 text-sm text-gray-500">Gera a ficha do mês já preenchida, pronta para imprimir e colher as assinaturas.</p>
+      <div className="space-y-3">
+        <div>
+          <label htmlFor="ficha-mes" className={labelCls}>Mês</label>
+          <select id="ficha-mes" className={inputCls} value={mesSel} onChange={(e) => setMesSel(e.target.value)}>
+            {meses.map((m) => <option key={`${m.ano}-${m.mes}`} value={`${m.ano}-${m.mes}`}>{m.nome}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="ficha-cr" className={labelCls}>Aprendente</label>
+          <select id="ficha-cr" className={inputCls} value={crianca} onChange={(e) => setCrianca(e.target.value)} disabled={aprendentes.length === 0}>
+            <option value="">{aprendentes.length === 0 ? 'Nenhum atendimento finalizado neste mês' : 'Selecione'}</option>
+            {aprendentes.map((a) => <option key={a.crianca_id} value={a.crianca_id}>{a.nome} ({a.qtd})</option>)}
+          </select>
+        </div>
+        <AvisoErro texto={erro} />
+        {dados && (
+          <div className="rounded-xl bg-gray-50 p-3 text-sm text-gray-700 ring-1 ring-gray-100">
+            <p><strong>Ficha de {modelo.nome}</strong> · código {modelo.codigo}</p>
+            <p className="mt-1">{dados.atendimentos.length} atendimento(s) · {horasTexto(totalMin)} no mês</p>
+            <p className="mt-1 text-xs text-gray-500">Responsável, senha de autorização, observações e assinaturas ficam em branco para preencher à mão.</p>
+          </div>
+        )}
+        <button type="button" className={`${btnCls} w-full`} disabled={!dados || dados.atendimentos.length === 0 || gerando} onClick={baixar}>
+          {gerando ? 'Gerando…' : '⬇ Baixar ficha (PDF)'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ===== FavoTempo (cronômetro em forma de favo) =====
 // O favo vai "enchendo de mel" ao longo de 1 hora de atendimento.
 function FavoTempo({ segundos }: { segundos: number }) {
@@ -835,6 +1090,10 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   // Endereço de onde o atendimento terminou (só quando termina em outro lugar)
   const fim = useEnderecoGps();
   const [outroFim, setOutroFim] = useState(false);
+  // Atividade desenvolvida (só coordenação e supervisão; vai para a ficha de frequência)
+  const pedeAtividade = perfil.papel === 'coordenador' || perfil.papel === 'supervisor';
+  const [ativ, setAtiv] = useState('');
+  const [ativOutro, setAtivOutro] = useState('');
   const [locais, setLocais] = useState<LocalOpcao[]>([]);
   const [criancas, setCriancas] = useState<CriancaOpcao[]>([]);
   const [pendentes, setPendentes] = useState<Pendente[]>([]);
@@ -1058,13 +1317,22 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       setInfo('Finalizando atendimento…');
       const base = { p_lat: pos.lat, p_lng: pos.lng, p_prec: pos.prec, p_foto: caminho, p_resumo: resumo };
       const endereco = outroFim && fim.rua.trim() ? fim.texto : null;
-      let { error } = await supabase.rpc('aplicador_checkout', endereco ? { ...base, p_endereco: endereco } : base);
-      // Se o banco ainda não aceita o endereço da saída, finaliza mesmo assim, sem ele
-      if (error && endereco && /p_endereco|function|schema cache/i.test(error.message)) {
-        ({ error } = await supabase.rpc('aplicador_checkout', base));
+      const atividade = pedeAtividade ? (ativ === 'Outros' ? ativOutro.trim() : ativ).slice(0, 80) || null : null;
+      // Tenta com tudo; se o banco ainda não aceitar algum campo novo, finaliza mesmo assim sem ele
+      const tentativas: Record<string, unknown>[] = [
+        { ...base, ...(endereco ? { p_endereco: endereco } : {}), ...(atividade ? { p_atividade: atividade } : {}) },
+        { ...base, ...(endereco ? { p_endereco: endereco } : {}) },
+        base,
+      ];
+      let error: { message: string } | null = null;
+      for (let i = 0; i < tentativas.length; i++) {
+        if (i > 0 && JSON.stringify(tentativas[i]) === JSON.stringify(tentativas[i - 1])) continue;
+        ({ error } = await supabase.rpc('aplicador_checkout', tentativas[i]));
+        if (!error || !/p_endereco|p_atividade|function|schema cache/i.test(error.message)) break;
       }
       if (error) throw new Error(explicarErro('registrar no sistema', error));
       setResumo('');
+      setAtiv(''); setAtivOutro('');
       setOutroFim(false);
       fim.limpar();
       setInfo('Atendimento finalizado. Obrigado!');
@@ -1079,6 +1347,14 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   }
 
   function pedirCheckout() {
+    if (pedeAtividade && !ativ) {
+      setErro('Escolha a atividade desenvolvida.');
+      return;
+    }
+    if (pedeAtividade && ativ === 'Outros' && ativOutro.trim().length < 3) {
+      setErro('Escreva qual atividade foi desenvolvida.');
+      return;
+    }
     if (resumo.trim().length < 10) {
       setErro('Escreva o resumo da sessão (mínimo de 10 caracteres).');
       return;
@@ -1122,6 +1398,27 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
             </p>
           )}
           <FavoTempo segundos={segundos} />
+          {pedeAtividade && (
+            <div className="mb-3 space-y-2 rounded-xl bg-amber-50 p-3 ring-1 ring-amber-200">
+              <p className="text-sm font-semibold text-gray-900">Atividade desenvolvida</p>
+              <p className="text-xs text-gray-600">Vai para a ficha de frequência.</p>
+              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Atividade desenvolvida">
+                {[...ATIVIDADES_PADRAO, 'Outros'].map((t) => (
+                  <button key={t} type="button" role="radio" aria-checked={ativ === t} onClick={() => setAtiv(t)}
+                    className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition ${ativ === t ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 ring-1 ring-gray-200 hover:bg-amber-50'}`}>
+                    {t}
+                  </button>
+                ))}
+              </div>
+              {ativ === 'Outros' && (
+                <div>
+                  <label htmlFor="ativ-outro" className="mb-1 block text-xs font-semibold text-gray-800">Qual atividade?</label>
+                  <input id="ativ-outro" maxLength={80} className={inputCls} value={ativOutro} onChange={(e) => setAtivOutro(e.target.value)}
+                    placeholder="Ex.: Visita escolar, Transição de equipe" />
+                </div>
+              )}
+            </div>
+          )}
           <div className="mb-3 space-y-3 rounded-xl bg-sky-50 p-3">
             <p className="text-sm font-semibold text-sky-950">Onde você está terminando?</p>
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Onde você está terminando">
@@ -1298,6 +1595,11 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
 
       {/* Supervisor e coordenador veem os atendimentos das pessoas das suas equipes */}
       {(perfil.papel === 'supervisor' || perfil.papel === 'coordenador') && <EquipeAtendimentos />}
+
+      {/* Ficha de frequência do mês (aplicação, coordenação ou supervisão, conforme o papel) */}
+      {(perfil.papel === 'aplicador' || perfil.papel === 'coordenador' || perfil.papel === 'supervisor') && (
+        <FichaFrequencia papel={perfil.papel} />
+      )}
     </div>
   );
 }
