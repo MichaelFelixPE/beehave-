@@ -787,9 +787,21 @@ function carregarPdfLib(): Promise<PdfLibGlobal> {
 async function gerarFichaPdf(dados: DadosFicha, papel: PapelFicha): Promise<Uint8Array> {
   const PDFLib = await carregarPdfLib();
   const modelo = MODELOS_FICHA[papel];
-  const resp = await fetch(modelo.arquivo);
-  if (!resp.ok) throw new Error(`Modelo da ficha não encontrado (${modelo.arquivo}). Coloque o arquivo na pasta public/fichas.`);
-  const tpl = await PDFLib.PDFDocument.load(await resp.arrayBuffer());
+  // Procura o modelo em public/fichas e também direto em public
+  const ehPdf = (b: Uint8Array) => String.fromCharCode(...b.slice(0, 5)) === '%PDF-';
+  let bytesModelo: Uint8Array | null = null;
+  for (const caminho of [modelo.arquivo, modelo.arquivo.replace('/fichas/', '/')]) {
+    try {
+      const resp = await fetch(caminho);
+      if (!resp.ok) continue;
+      const b = new Uint8Array(await resp.arrayBuffer());
+      if (ehPdf(b)) { bytesModelo = b; break; }
+    } catch { /* tenta o próximo */ }
+  }
+  if (!bytesModelo) {
+    throw new Error(`O modelo da ficha não foi encontrado no site (${modelo.arquivo.replace('/fichas/', '')}). Confira se o arquivo está na pasta public com esse nome exato e publique o app de novo.`);
+  }
+  const tpl = await PDFLib.PDFDocument.load(bytesModelo);
   const saida = await PDFLib.PDFDocument.create();
   const fonte = await saida.embedFont(PDFLib.StandardFonts.Helvetica);
   const negrito = await saida.embedFont(PDFLib.StandardFonts.HelveticaBold);
