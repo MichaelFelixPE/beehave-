@@ -174,6 +174,36 @@ function AvisoErro({ texto, onTentar }: { texto: string; onTentar?: () => void }
   );
 }
 
+// ===== Janela de confirmação no visual da Beehave (substitui a janelinha padrão do navegador) =====
+type PedidoConfirmacao = { texto: string; botao: string; responder: (ok: boolean) => void };
+let abrirConfirmacao: ((p: PedidoConfirmacao) => void) | null = null;
+function confirmar(texto: string, botao = 'Confirmar'): Promise<boolean> {
+  return new Promise((responder) => {
+    if (abrirConfirmacao) abrirConfirmacao({ texto, botao, responder });
+    else responder(window.confirm(texto)); // segurança: se a janela ainda não estiver pronta
+  });
+}
+function ConfirmacaoHost() {
+  const [pedido, setPedido] = useState<PedidoConfirmacao | null>(null);
+  useEffect(() => { abrirConfirmacao = setPedido; return () => { abrirConfirmacao = null; }; }, []);
+  if (!pedido) return null;
+  const fechar = (ok: boolean) => { pedido.responder(ok); setPedido(null); };
+  return (
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4" role="alertdialog" aria-modal="true" aria-labelledby="conf-texto">
+      <div className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-xl sm:rounded-3xl">
+        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl" style={{ backgroundColor: AMARELO_MARCA }} aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#111827" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" /></svg>
+        </div>
+        <p id="conf-texto" className="text-base font-semibold text-gray-900">{pedido.texto}</p>
+        <div className="mt-5 grid grid-cols-2 gap-2">
+          <button type="button" className={`${btnSecCls} flex items-center justify-center text-center`} onClick={() => fechar(false)}>Cancelar</button>
+          <button type="button" autoFocus className={`${btnDangerCls} flex items-center justify-center text-center`} onClick={() => fechar(true)}>{pedido.botao}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function msgErro(e: unknown): string {
   return e instanceof Error ? e.message : 'Erro inesperado. Tente novamente.';
 }
@@ -283,14 +313,14 @@ function Camera({ titulo, onCapturar, onCancelar }: Props) {
 // ===== Termo de Uso e Política de Privacidade =====
 // >>> PREENCHA AQUI os dados da empresa e os prazos. Ao mudar o texto do termo, aumente TERMO_VERSAO
 // para que todos vejam e aceitem de novo.
-const TERMO_VERSAO = '1';
+const TERMO_VERSAO = '2';
 const EMPRESA = {
-  razaoSocial: '[razão social]',
+  razaoSocial: 'Pandora Psicologia ACs associados',
   cnpj: '55.945.950/0001-48',
   email: '[e-mail de contato]',
-  prazoAtendimentos: '[prazo, ex.: 5 anos após o fim do acompanhamento]',
-  prazoFotos: '[prazo, ex.: 12 meses]',
-  atualizadoEm: '12/12/2026',
+  prazoAtendimentos: '5 anos',
+  prazoFotos: '6 meses',
+  atualizadoEm: '31/12/2026',
 };
 
 // O aceite fica guardado só neste aparelho/navegador (não vai para o banco)
@@ -1248,6 +1278,7 @@ interface Feito {
   resumo: string | null;
   checkout_no_local: boolean | null;
   checkout_endereco?: string | null;
+  plano?: string | null;
   aplicador_locais: { descricao: string; status: string; aplicador_criancas: { nome: string } | null } | null;
 }
 
@@ -1452,6 +1483,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   const [erro, setErro] = useState('');
   const [agora, setAgora] = useState(Date.now());
   const [novoAberto, setNovoAberto] = useState(false);
+  const [jaCarregou, setJaCarregou] = useState(false); // primeira leitura do banco terminou
   const [nCrianca, setNCrianca] = useState('');
   const [nDesc, setNDesc] = useState('');
   const [nEnd, setNEnd] = useState('');
@@ -1512,7 +1544,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
         .maybeSingle(),
       supabase
         .from('aplicador_atendimentos')
-        .select('id, checkin_em, checkout_em, duracao_min, status, resumo, checkout_no_local, checkout_endereco, aplicador_locais(descricao, status, aplicador_criancas(nome))')
+        .select('id, checkin_em, checkout_em, duracao_min, status, resumo, checkout_no_local, checkout_endereco, plano, aplicador_locais(descricao, status, aplicador_criancas(nome))')
         .eq('aplicador_id', perfil.id)
         .neq('status', 'em_andamento')
         .gte('checkin_em', inicioDia.toISOString())
@@ -1522,7 +1554,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
     ]);
     // Se o banco ainda não tem o endereço da saída, busca a lista sem ele (o app não trava)
     let feitosRes = f;
-    if (f.error && /checkout_endereco/.test(f.error.message)) {
+    if (f.error && /checkout_endereco|plano/.test(f.error.message)) {
       feitosRes = await supabase
         .from('aplicador_atendimentos')
         .select('id, checkin_em, checkout_em, duracao_min, status, resumo, checkout_no_local, aplicador_locais(descricao, status, aplicador_criancas(nome))')
@@ -1541,6 +1573,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
     setPendentes(((p.data ?? []) as unknown as (Pendente & { crianca_id: number })[]).filter((x) => minhas.has(x.crianca_id)));
     const sessaoAtual = (s.data ?? null) as unknown as Sessao | null;
     setSessao(sessaoAtual);
+    if (!s.error) setJaCarregou(true);
     // Banco confirmou o tipo escolhido: não precisa mais guardar no celular
     if (s.error) { /* sem conexão: não mexe no que está guardado */ }
     else if (!sessaoAtual) guardarEsperado('');
@@ -1717,6 +1750,31 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
     }
   }
 
+  // Rascunho do resumo e da atividade guardado no celular: se o app fechar, nada se perde
+  const chaveRascunho = sessao ? `beehave_rascunho_${perfil.id}_${sessao.id}` : '';
+  const rascunhoCarregado = useRef('');
+  useEffect(() => {
+    if (!chaveRascunho || rascunhoCarregado.current === chaveRascunho) return;
+    rascunhoCarregado.current = chaveRascunho;
+    try {
+      const r = JSON.parse(localStorage.getItem(chaveRascunho) ?? 'null') as { resumo?: string; ativ?: string; ativOutro?: string } | null;
+      if (r) { setResumo((a) => a || r.resumo || ''); setAtiv((a) => a || r.ativ || ''); setAtivOutro((a) => a || r.ativOutro || ''); }
+    } catch { /* sem rascunho */ }
+  }, [chaveRascunho]);
+  useEffect(() => {
+    if (!chaveRascunho || rascunhoCarregado.current !== chaveRascunho) return;
+    try {
+      if (resumo || ativ || ativOutro) localStorage.setItem(chaveRascunho, JSON.stringify({ resumo, ativ, ativOutro }));
+    } catch { /* sem espaço */ }
+  }, [chaveRascunho, resumo, ativ, ativOutro]);
+  // Limpa rascunhos de atendimentos que já terminaram
+  useEffect(() => {
+    if (sessao || !jaCarregou) return; // só limpa depois de confirmar no banco que não há atendimento aberto
+    try {
+      Object.keys(localStorage).filter((k) => k.startsWith(`beehave_rascunho_${perfil.id}_`)).forEach((k) => localStorage.removeItem(k));
+    } catch { /* nada */ }
+  }, [sessao, jaCarregou, perfil.id]);
+
   function pedirCheckout() {
     if (planoDivergente) {
       setErro('Antes de finalizar, confirme se o atendimento é Plano Unimed ou Outro (quadro vermelho acima).');
@@ -1739,6 +1797,8 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   }
 
   const segundos = sessao ? Math.max(0, Math.floor((agora - Date.parse(sessao.checkin_em)) / 1000)) : 0;
+  // A mensagem de erro aparece embaixo do botão que a pessoa tocou (e não no topo da página)
+  const erroPerto = !busy && !camera && (!!sessao || novoAberto || localSel !== null);
   // O tipo gravado no banco é diferente do escolhido no check-in (ou não foi gravado)
   // Também quando o banco está sem tipo nenhum (ex.: gravação falhou e o celular não lembra a escolha)
   const planoDivergente = !!sessao && 'plano' in sessao && (sessao.plano == null || (!!planoEsperado && sessao.plano !== planoEsperado));
@@ -1761,7 +1821,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
           </div>
         </div>
       )}
-      {erro && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{erro}</div>}
+      {erro && !erroPerto && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{erro}</div>}
       {info && <div role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{info}</div>}
 
       {busy ? (
@@ -1871,6 +1931,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
             className={inputCls} />
           <p className="mb-3 text-right text-xs text-gray-500">{resumo.length}/400</p>
           <button className={`${btnDangerCls} w-full`} onClick={pedirCheckout}>Finalizar atendimento</button>
+          {erro && <p role="alert" className="mt-2 rounded-lg bg-red-50 p-2 text-sm text-red-700">{erro}</p>}
         </div>
       ) : (
         <div className={cardCls}>
@@ -1897,7 +1958,18 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                         </button>
                       ))}
                       {/* Logo depois de escolher a aprendente (pelo local): plano ou Beehave */}
-                      {!formAberto && locaisDela.some((l) => l.id === localSel) && <EscolhaPlano />}
+                      {!formAberto && locaisDela.some((l) => l.id === localSel) && (
+                        <>
+                          <EscolhaPlano />
+                          <button className={`${btnCls} w-full`} disabled={verificando} onClick={() => {
+                            if (!plano) { setErro('Marque se o atendimento é pelo Plano Unimed ou Outro.'); return; }
+                            antesDeIniciar('in');
+                          }}>
+                            {verificando ? 'Verificando…' : 'Cheguei ao local'}
+                          </button>
+                          {erro && <p role="alert" className="rounded-lg bg-red-50 p-2 text-sm text-red-700">{erro}</p>}
+                        </>
+                      )}
                       {locaisDela.length === 0 && !formAberto && (
                         <p className="px-1 text-sm text-amber-800">Ainda não tem local cadastrado.</p>
                       )}
@@ -1968,6 +2040,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                             <button type="button" className={`${btnCls} flex-1`} disabled={verificando} onClick={pedirCheckinNovo}>{verificando ? 'Verificando…' : 'Cheguei a este lugar'}</button>
                             <button type="button" className={btnSecCls} onClick={() => setNovoAberto(false)}>Cancelar</button>
                           </div>
+                          {erro && <p role="alert" className="rounded-lg bg-red-50 p-2 text-sm text-red-700">{erro}</p>}
                         </div>
                       )}
                     </div>
@@ -1975,13 +2048,8 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                 );
               })}
 
-              {locais.length > 0 && !novoAberto && (
-                <button className={`${btnCls} mt-2 w-full`} disabled={localSel === null || verificando} onClick={() => {
-                  if (!plano) { setErro('Marque se o atendimento é pelo Plano Unimed ou Outro.'); return; }
-                  antesDeIniciar('in');
-                }}>
-                  {localSel === null ? 'Escolha o local acima' : verificando ? 'Verificando…' : 'Cheguei ao local'}
-                </button>
+              {locais.length > 0 && !novoAberto && localSel === null && (
+                <p className="pt-1 text-center text-sm text-gray-500">Toque no local onde você está para começar.</p>
               )}
 
               {pendentes.length > 0 && (
@@ -2008,6 +2076,11 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                 </span>
               </div>
               <p className="text-sm text-gray-500">{fmtDataHora(f.checkin_em)} até {fmtDataHora(f.checkout_em)} ({f.duracao_min} min)</p>
+              {f.plano && (
+                <p className={`mt-1 mr-1 inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${f.plano === 'unimed' ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : 'bg-amber-50 text-amber-900 ring-amber-200'}`}>
+                  {f.plano === 'unimed' ? 'Plano Unimed' : 'Outro'}
+                </p>
+              )}
               {(f.checkout_no_local === false || f.checkout_endereco) && (
                 <p className="mt-1 inline-block rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-200">
                   Terminou em outro local{f.checkout_endereco ? `: ${f.checkout_endereco}` : ''}
@@ -2124,7 +2197,62 @@ function EquipeAtendimentos() {
 // ===== AdminPanel.tsx =====
 type Aba = 'atendimentos' | 'locais' | 'aplicadores' | 'criancas' | 'atribuicoes' | 'equipes' | 'senhas' | 'feriados';
 
+// ===== Limpeza automática das selfies (o termo de uso promete apagar depois de 6 meses) =====
+// Roda sozinha quando um administrador abre o painel, no máximo uma vez por dia em cada aparelho.
+const MESES_GUARDA_SELFIE = 6;
+async function limparSelfiesAntigas(): Promise<number> {
+  const limite = new Date();
+  limite.setMonth(limite.getMonth() - MESES_GUARDA_SELFIE);
+  const bucket = supabase.storage.from('aplicador-fotos');
+  let apagadas = 0;
+  // 1) Fotos ligadas a atendimentos com mais de 6 meses: apaga o arquivo e tira o vínculo do atendimento
+  for (let rodada = 0; rodada < 10; rodada++) {
+    const { data, error } = await supabase.from('aplicador_atendimentos')
+      .select('id, checkin_foto, checkout_foto')
+      .lt('checkin_em', limite.toISOString())
+      .or('checkin_foto.not.is.null,checkout_foto.not.is.null')
+      .limit(200);
+    if (error || !data || data.length === 0) break;
+    const linhas = data as { id: number; checkin_foto: string | null; checkout_foto: string | null }[];
+    const caminhos = linhas.flatMap((l) => [l.checkin_foto, l.checkout_foto]).filter((c): c is string => !!c);
+    for (let i = 0; i < caminhos.length; i += 100) {
+      const { error: eDel } = await bucket.remove(caminhos.slice(i, i + 100));
+      if (eDel) return apagadas; // tenta de novo outro dia
+    }
+    const { error: eUp } = await supabase.from('aplicador_atendimentos')
+      .update({ checkin_foto: null, checkout_foto: null }).in('id', linhas.map((l) => l.id));
+    if (eUp) return apagadas;
+    apagadas += caminhos.length;
+    if (linhas.length < 200) break;
+  }
+  // 2) Fotos soltas (ex.: tirada, mas o atendimento não foi registrado). O nome do arquivo guarda a data.
+  const { data: pastas } = await bucket.list('', { limit: 1000 });
+  for (const pasta of pastas ?? []) {
+    const { data: arquivos } = await bucket.list(pasta.name, { limit: 1000 });
+    const velhos = (arquivos ?? [])
+      .filter((a) => { const ms = Number(a.name.split('_')[0]); return ms > 0 && ms < limite.getTime(); })
+      .map((a) => `${pasta.name}/${a.name}`);
+    for (let i = 0; i < velhos.length; i += 100) {
+      const { error } = await bucket.remove(velhos.slice(i, i + 100));
+      if (!error) apagadas += velhos.slice(i, i + 100).length;
+    }
+  }
+  if (apagadas > 0) supabase.rpc('aplicador_registrar', { p_acao: 'apagou_selfies_antigas', p_detalhe: { quantidade: apagadas } });
+  return apagadas;
+}
+
 function AdminPanel({ perfil }: { perfil: Perfil }) {
+  const [avisoLimpeza, setAvisoLimpeza] = useState('');
+  useEffect(() => {
+    if (perfil.papel !== 'admin') return;
+    const chave = 'beehave_limpeza_selfies';
+    const hoje = new Date().toISOString().slice(0, 10);
+    try { if (localStorage.getItem(chave) === hoje) return; } catch { /* segue */ }
+    limparSelfiesAntigas().then((n) => {
+      try { localStorage.setItem(chave, hoje); } catch { /* nada */ }
+      if (n > 0) setAvisoLimpeza(`${n} selfie(s) com mais de ${MESES_GUARDA_SELFIE} meses foram apagadas automaticamente, como diz o termo de uso.`);
+    }).catch(() => { /* tenta de novo na próxima vez */ });
+  }, [perfil.papel]);
   const leitura = perfil.papel !== 'admin' && perfil.papel !== 'aplicador';
   const [pend, setPend] = useState(0);
   const contarPendentes = useCallback(async () => {
@@ -2149,6 +2277,7 @@ function AdminPanel({ perfil }: { perfil: Perfil }) {
 
   return (
     <div>
+      {avisoLimpeza && <p role="status" className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">{avisoLimpeza}</p>}
       <nav className="mb-5 flex flex-wrap gap-2" aria-label="Seções">
         {abas.map((a) => (
           <button key={a.id} onClick={() => setAba(a.id)}
@@ -2227,7 +2356,7 @@ function AbaFeriados() {
   }
 
   async function remover(f: FeriadoExtra) {
-    if (!window.confirm(`Remover o feriado "${f.nome}" de ${f.data.split('-').reverse().join('/')}?`)) return;
+    if (!(await confirmar(`Remover o feriado "${f.nome}" de ${f.data.split('-').reverse().join('/')}?`, 'Remover'))) return;
     const { error } = await supabase.from('aplicador_feriados_extra').delete().eq('id', f.id);
     if (error) { setErro(explicarErro('remover o feriado', error)); return; }
     setLista((l) => l.filter((x) => x.id !== f.id));
@@ -2547,7 +2676,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
   }
 
   async function excluirAtendimento(l: Linha) {
-    if (!window.confirm(`Excluir este atendimento? As fotos dele também serão apagadas. Esta ação não pode ser desfeita.`)) return;
+    if (!(await confirmar('Excluir este atendimento? As fotos dele também serão apagadas. Esta ação não pode ser desfeita.', 'Excluir'))) return;
     setMsg('');
     for (const caminho of [l.checkin_foto, l.checkout_foto]) {
       if (!caminho) continue;
@@ -2783,7 +2912,7 @@ function AbaLocaisPendentes({ onMudou }: { onMudou: () => void }) {
   }
 
   async function decidir(p: Pendente, aprovar: boolean) {
-    if (!aprovar && !window.confirm('Recusar este local? Os atendimentos feitos nele continuam marcados para revisão.')) return;
+    if (!aprovar && !(await confirmar('Recusar este local? Os atendimentos feitos nele continuam marcados para revisão.', 'Recusar'))) return;
     setBusy(true);
     const c = campo(p);
     const { error } = await supabase.rpc('aplicador_aprovar_local', {
@@ -2858,6 +2987,27 @@ function AbaAplicadores({ meuId }: { meuId: string }) {
   const [senha, setSenha] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [msg, setMsg] = useState('');
+  // Redefinir senha: qual pessoa está com o campo aberto e a senha nova digitada
+  const [senhaDe, setSenhaDe] = useState<string | null>(null);
+  const [senhaNova, setSenhaNova] = useState('');
+  const [trocando, setTrocando] = useState(false);
+
+  async function redefinirSenha(u: Usuario) {
+    setMsg('');
+    if (senhaNova.length < 6) { setMsg('A senha nova precisa ter pelo menos 6 caracteres.'); return; }
+    setTrocando(true);
+    let { error } = await supabase.rpc('aplicador_admin_redefinir_senha', { p_usuario: u.id, p_senha: senhaNova });
+    // Banco sem a função: tenta pela função do servidor (se estiver publicada)
+    if (error && /could not find the function|schema cache/i.test(error.message)) {
+      const r = await supabase.functions.invoke('admin-redefinir-senha', { body: { usuario_id: u.id, senha: senhaNova } });
+      const d = r.data as { ok?: boolean; erro?: string } | null;
+      error = r.error ?? (d?.ok ? null : ({ message: d?.erro ?? 'erro' } as typeof error));
+    }
+    setTrocando(false);
+    if (error) { setMsg(explicarErro(`redefinir a senha de ${u.nome}`, error)); return; }
+    setMsg(`Senha de ${u.nome} redefinida. Passe a senha nova para a pessoa e peça para ela entrar com ela.`);
+    setSenhaDe(null); setSenhaNova('');
+  }
 
   const [erroCarga, setErroCarga] = useState('');
 
@@ -2955,7 +3105,23 @@ function AbaAplicadores({ meuId }: { meuId: string }) {
               <label className="flex items-center gap-1 text-sm text-gray-700">
                 <input type="checkbox" checked={u.ativo} disabled={u.id === meuId} onChange={(e) => atualizar(u.id, { ativo: e.target.checked })} /> Ativo
               </label>
+              {senhaDe !== u.id && (
+                <button type="button" className={btnSecCls} onClick={() => { setSenhaDe(u.id); setSenhaNova(''); setMsg(''); }}>Redefinir senha</button>
+              )}
             </div>
+            {senhaDe === u.id && (
+              <div className="flex w-full flex-wrap items-end gap-2 rounded-xl bg-amber-50 p-3 ring-1 ring-amber-200">
+                <div className="min-w-[12rem] flex-1">
+                  <label htmlFor={`sn-nova-${u.id}`} className="mb-1 block text-xs font-semibold text-gray-800">Senha nova de {u.nome.split(' ')[0]} (mín. 6)</label>
+                  <input id={`sn-nova-${u.id}`} type="text" autoComplete="new-password" maxLength={72} className={inputCls}
+                    value={senhaNova} onChange={(e) => setSenhaNova(e.target.value)} placeholder="Digite a senha nova" />
+                </div>
+                <button type="button" className={btnCls} disabled={trocando || senhaNova.length < 6} onClick={() => redefinirSenha(u)}>
+                  {trocando ? 'Salvando…' : 'Salvar senha'}
+                </button>
+                <button type="button" className={btnSecCls} onClick={() => { setSenhaDe(null); setSenhaNova(''); }}>Cancelar</button>
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -3036,7 +3202,7 @@ function AbaCriancas() {
   }
 
   async function removerCrianca(c: Crianca) {
-    if (!window.confirm(`Remover a aprendente ${c.nome}? As atribuições, equipes e locais dela também serão apagados. Esta ação não pode ser desfeita.`)) return;
+    if (!(await confirmar(`Remover a aprendente ${c.nome}? As atribuições, equipes e locais dela também serão apagados. Esta ação não pode ser desfeita.`, 'Remover'))) return;
     // Tudo de uma vez no banco: se a aprendente tiver atendimentos, nada é apagado
     const { error } = await supabase.rpc('aplicador_remover_crianca', { p_crianca_id: c.id });
     if (error) { setMsg(error.message.includes('atendimento') ? error.message : explicarErro('remover a aprendente', error)); return; }
@@ -3045,7 +3211,7 @@ function AbaCriancas() {
   }
 
   async function removerLocal(id: number) {
-    if (!window.confirm('Remover este local?')) return;
+    if (!(await confirmar('Remover este local?', 'Remover'))) return;
     const { error } = await supabase.from('aplicador_locais').delete().eq('id', id);
     setMsg(error ? 'Não foi possível remover (já existem atendimentos neste local).' : 'Local removido.');
     carregar();
@@ -3187,7 +3353,7 @@ function AbaEquipes() {
   }
 
   async function removerEquipe(eq: EquipeLinha) {
-    if (!window.confirm(`Remover a equipe "${eq.nome}"? Os atendimentos não são apagados. As pessoas da equipe perdem a atribuição desta aprendente, a não ser que estejam em outra equipe dela.`)) return;
+    if (!(await confirmar(`Remover a equipe "${eq.nome}"? Os atendimentos não são apagados. As pessoas da equipe perdem a atribuição desta aprendente, a não ser que estejam em outra equipe dela.`, 'Remover'))) return;
     const { error } = await supabase.from('aplicador_equipes').delete().eq('id', eq.id);
     setMsg(error ? explicarErro('remover a equipe', error) : 'Equipe removida.');
     carregar();
@@ -3528,8 +3694,9 @@ export default function AplicadorApp() {
   }
 
   return (
-    <div className="min-h-screen bg-amber-50/40 px-4 pb-12 pt-28">
+    <div className={`min-h-screen bg-amber-50/40 px-4 pb-12 ${perfil && session ? 'pt-4 sm:pt-8' : 'pt-28'}`}>
       <style>{ANIMACOES_LOGIN}</style>
+      <ConfirmacaoHost />
       <div className="mx-auto max-w-5xl">{conteudo}</div>
     </div>
   );
