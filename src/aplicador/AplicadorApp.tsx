@@ -1644,25 +1644,42 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       const pos = await obterPosicao();
       setInfo('Enviando foto…');
       const caminho = await enviarFoto(foto, 'checkout');
-      setInfo('Finalizando atendimento…');
       const base = { p_lat: pos.lat, p_lng: pos.lng, p_prec: pos.prec, p_foto: caminho, p_resumo: resumo };
       const endereco = outroFim && fim.rua.trim() ? fim.texto : null;
       const atividade = pedeAtividade ? (ativ === 'Outros' ? ativOutro.trim() : ativ).slice(0, 80) || null : null;
+      // A atividade é gravada ANTES de finalizar. Se não gravar, o atendimento não é finalizado (nada se perde).
+      let atividadeGravada = !atividade;
+      let funcaoNova = true;
+      if (atividade) {
+        setInfo('Gravando a atividade desenvolvida…');
+        for (let i = 0; i < 3 && !atividadeGravada; i++) {
+          const { data: okAtiv, error: eAtiv } = await supabase.rpc('aplicador_atividade_em_andamento', { p_atividade: atividade });
+          if (eAtiv && /function|schema cache/i.test(eAtiv.message)) { funcaoNova = false; break; } // banco sem a função nova
+          if (!eAtiv && okAtiv === true) atividadeGravada = true;
+          else await new Promise((r) => setTimeout(r, 1200));
+        }
+        if (funcaoNova && !atividadeGravada) {
+          throw new Error('Não foi possível gravar a atividade desenvolvida. Confira a internet e toque em "Finalizar atendimento" de novo. O atendimento ainda NÃO foi finalizado.');
+        }
+      }
+      setInfo('Finalizando atendimento…');
       let { error } = await supabase.rpc('aplicador_checkout', endereco ? { ...base, p_endereco: endereco } : base);
       // Se o banco ainda não aceita o endereço da saída, finaliza mesmo assim, sem ele
       if (error && endereco && /p_endereco|function|schema cache/i.test(error.message)) {
         ({ error } = await supabase.rpc('aplicador_checkout', base));
       }
       if (error) throw new Error(explicarErro('registrar no sistema', error));
-      // Guarda a atividade desenvolvida no atendimento que acabou de ser finalizado (vai para a ficha)
-      if (atividade) {
+      // Banco ainda sem a função nova: grava a atividade logo depois de finalizar (jeito antigo), avisando se falhar
+      let avisoAtiv = '';
+      if (atividade && !atividadeGravada) {
         const { error: eAtiv } = await supabase.rpc('aplicador_salvar_atividade', { p_atividade: atividade });
-        if (eAtiv) console.warn('Atividade não registrada:', eAtiv.message);
+        if (eAtiv) avisoAtiv = ` ATENÇÃO: a atividade "${atividade}" não foi gravada. Avise o administrador para corrigir na ficha.`;
       }
       setResumo('');
       setAtiv(''); setAtivOutro('');
       setOutroFim(false);
       fim.limpar();
+      if (avisoAtiv) setErro(avisoAtiv.trim());
       setInfo('Atendimento finalizado. Obrigado!');
       await carregar();
     } catch (e) {
