@@ -551,6 +551,151 @@ async function enderecoPeloGps(lat: number, lng: number): Promise<EnderecoGps> {
   }
 }
 
+// ===== Horário da Unimed e aviso de feriado =====
+// Atendimento pelo Plano Unimed só pode COMEÇAR entre 06:00 e 20:00 (pelo relógio do celular, no fuso de onde o profissional está).
+function horarioUnimedOk(d = new Date()): boolean {
+  const min = d.getHours() * 60 + d.getMinutes();
+  return min >= 6 * 60 && min <= 20 * 60;
+}
+
+// Feriados estaduais e municipais: base pública e gratuita do projeto "feriados-brasil" (GitHub, licença MIT),
+// com todos os municípios. O app baixa a lista uma vez por ano e guarda no celular só os feriados da cidade.
+const FERIADOS_FONTES = [
+  'https://cdn.jsdelivr.net/gh/joaopbini/feriados-brasil@master/dados/feriados',
+  'https://raw.githubusercontent.com/joaopbini/feriados-brasil/master/dados/feriados',
+];
+
+const dataISO = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+// Feriados nacionais calculados no próprio app (inclui os que dependem da Páscoa)
+function feriadosNacionais(ano: number): Record<string, string> {
+  // Páscoa (algoritmo de Meeus/Jones/Butcher)
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  const pascoa = new Date(ano, mes - 1, dia);
+  const mais = (n: number) => dataISO(new Date(ano, pascoa.getMonth(), pascoa.getDate() + n));
+  return {
+    [`${ano}-01-01`]: 'Confraternização Universal',
+    [mais(-48)]: 'Carnaval',
+    [mais(-47)]: 'Carnaval',
+    [mais(-2)]: 'Sexta-feira Santa',
+    [`${ano}-04-21`]: 'Tiradentes',
+    [`${ano}-05-01`]: 'Dia do Trabalho',
+    [mais(60)]: 'Corpus Christi',
+    [`${ano}-09-07`]: 'Independência do Brasil',
+    [`${ano}-10-12`]: 'Nossa Senhora Aparecida',
+    [`${ano}-11-02`]: 'Finados',
+    [`${ano}-11-15`]: 'Proclamação da República',
+    [`${ano}-11-20`]: 'Dia da Consciência Negra',
+    [`${ano}-12-25`]: 'Natal',
+  };
+}
+
+// Cidade e estado de onde o profissional está (pelo GPS)
+async function cidadePeloGps(lat: number, lng: number): Promise<{ cidade: string; uf: string } | null> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 6000);
+  try {
+    const r = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&addressdetails=1&zoom=10&accept-language=pt-BR`,
+      { signal: ctrl.signal, headers: { Accept: 'application/json' } },
+    );
+    if (!r.ok) return null;
+    const a = ((await r.json()) as { address?: Record<string, string> }).address ?? {};
+    const uf = (a['ISO3166-2-lvl4'] ?? '').replace('BR-', '');
+    const cidade = a.city || a.town || a.municipality || a.village || '';
+    return cidade && uf ? { cidade, uf } : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+type FeriadoBase = { data: string; nome: string; uf: string; codigo_ibge: number | null };
+
+async function baixarJson<T>(caminho: string, limiteMs = 20000): Promise<T | null> {
+  for (const base of FERIADOS_FONTES) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), limiteMs);
+    try {
+      const r = await fetch(`${base}/${caminho}`, { signal: ctrl.signal });
+      if (r.ok) return (await r.json()) as T;
+    } catch { /* tenta a próxima fonte */ } finally { clearTimeout(t); }
+  }
+  return null;
+}
+
+// Código IBGE da cidade (API oficial do IBGE, grátis e sem cadastro). Guardado no celular.
+async function codigoIbge(cidade: string, uf: string): Promise<number | null> {
+  const chave = `beehave_ibge_${uf}_${semAcento(cidade)}`;
+  try { const v = localStorage.getItem(chave); if (v) return Number(v); } catch { /* sem cache */ }
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const r = await fetch(`https://servicodados.ibge.gov.br/api/v1/localidades/estados/${uf}/municipios`, { signal: ctrl.signal });
+    if (!r.ok) return null;
+    const lista = (await r.json()) as { id: number; nome: string }[];
+    const alvo = semAcento(cidade).replace(/[^a-z0-9]/g, '');
+    const m = lista.find((x) => semAcento(x.nome).replace(/[^a-z0-9]/g, '') === alvo);
+    if (!m) return null;
+    try { localStorage.setItem(chave, String(m.id)); } catch { /* sem cache */ }
+    return m.id;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+// Feriados estaduais e municipais da cidade, guardados por dia/mês ("MM-DD" -> nome).
+// Se a base ainda não tiver o ano atual, usa a do ano anterior (as datas fixas se repetem todo ano).
+async function feriadosDaCidade(cidade: string, uf: string, ano: number): Promise<Record<string, string>> {
+  const ibge = await codigoIbge(cidade, uf);
+  const chave = `beehave_feriados_${ibge ?? semAcento(cidade)}_${uf}_${ano}`;
+  try { const salvo = localStorage.getItem(chave); if (salvo) return JSON.parse(salvo) as Record<string, string>; } catch { /* sem cache */ }
+  for (const anoBase of [ano, ano - 1]) {
+    const [estadual, municipal] = await Promise.all([
+      baixarJson<FeriadoBase[]>(`estadual/json/${anoBase}.json`),
+      ibge ? baixarJson<FeriadoBase[]>(`municipal/json/${anoBase}.json`) : Promise.resolve([] as FeriadoBase[]),
+    ]);
+    if (!estadual || !municipal) continue;
+    const mapa: Record<string, string> = {};
+    const incluir = (f: FeriadoBase) => {
+      const m = String(f.data).match(/^(\d{2})\/(\d{2})\/\d{4}$/);
+      if (m) mapa[`${m[2]}-${m[1]}`] = f.nome || 'Feriado';
+    };
+    estadual.filter((f) => f.uf === uf).forEach(incluir);
+    if (ibge) municipal.filter((f) => Number(f.codigo_ibge) === ibge).forEach(incluir);
+    try { localStorage.setItem(chave, JSON.stringify(mapa)); } catch { /* sem cache */ }
+    return mapa;
+  }
+  return {};
+}
+
+// Diz se HOJE é feriado no lugar onde o profissional está. Nunca trava: se algo falhar, devolve só o nacional.
+async function feriadoHojeAqui(): Promise<string | null> {
+  const hoje = new Date();
+  const iso = dataISO(hoje);
+  const nacional = feriadosNacionais(hoje.getFullYear())[iso];
+  if (nacional) return nacional;
+  try {
+    const pos = await Promise.race([
+      obterPosicao(),
+      new Promise<null>((r) => setTimeout(() => r(null), 8000)),
+    ]);
+    if (!pos) return null;
+    const lugar = await cidadePeloGps(pos.lat, pos.lng);
+    if (!lugar) return null;
+    const lista = await feriadosDaCidade(lugar.cidade, lugar.uf, hoje.getFullYear());
+    return lista[iso.slice(5)] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // Tipos de lugar para o check-in em local novo (um toque, sem digitar endereço)
 const TIPOS_LOCAL = ['Casa', 'Escola', 'Clínica', 'Parque', 'Praça', 'Shopping', 'Outro'];
 
@@ -1178,6 +1323,23 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
     const { error } = await supabase.rpc('aplicador_definir_plano', { p_plano: plano });
     return error ? ' Atenção: não foi possível marcar se é Unimed ou Outro. Avise o administrador.' : '';
   }
+  // Antes de abrir a câmera do check-in: trava de horário (Unimed) e aviso de feriado (todos)
+  const [verificando, setVerificando] = useState(false);
+  const [avisoFeriado, setAvisoFeriado] = useState<{ nome: string; destino: 'in' | 'novo' } | null>(null);
+  async function antesDeIniciar(destino: 'in' | 'novo') {
+    if (plano === 'unimed' && !horarioUnimedOk()) {
+      setErro('Atendimentos pelo Plano Unimed só podem ser iniciados entre 06:00 e 20:00.');
+      return;
+    }
+    setErro(''); setInfo('');
+    setVerificando(true);
+    // No máximo 15 s de espera; se demorar, segue sem aviso (o download continua e fica guardado para a próxima vez)
+    const nome = await Promise.race([feriadoHojeAqui(), new Promise<null>((r) => setTimeout(() => r(null), 15000))]);
+    setVerificando(false);
+    if (nome) { setAvisoFeriado({ nome, destino }); return; }
+    setCamera(destino);
+  }
+
   function EscolhaPlano() {
     return (
       <div className="rounded-xl bg-white p-3 ring-1 ring-amber-200">
@@ -1402,9 +1564,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       setErro('Marque se o atendimento é pelo Plano Unimed ou Outro.');
       return;
     }
-    setErro('');
-    setInfo('');
-    setCamera('novo');
+    antesDeIniciar('novo');
   }
 
   async function fazerCheckout(foto: Blob) {
@@ -1466,6 +1626,20 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
 
   return (
     <div className="space-y-5">
+      {avisoFeriado && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="feriado-titulo">
+          <div className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-xl sm:rounded-3xl">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl text-2xl" style={{ backgroundColor: AMARELO_MARCA }} aria-hidden="true">📅</div>
+            <h2 id="feriado-titulo" className="text-lg font-bold text-gray-900">Hoje é feriado na sua localidade de atendimento.</h2>
+            <p className="mt-2 text-sm text-gray-700">Entre em contato com o Administrativo para conferir se seu atendimento será pago!</p>
+            <p className="mt-2 text-xs text-gray-500">Feriado: {avisoFeriado.nome}</p>
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button type="button" className={btnSecCls} onClick={() => setAvisoFeriado(null)}>Voltar</button>
+              <button type="button" className={btnCls} onClick={() => { const d = avisoFeriado.destino; setAvisoFeriado(null); setCamera(d); }}>Entendi, continuar</button>
+            </div>
+          </div>
+        </div>
+      )}
       {erro && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{erro}</div>}
       {info && <div role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{info}</div>}
 
@@ -1641,7 +1815,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                               placeholder="Ex.: casa da avó, Escola Sol, Praça da Matriz" />
                           </div>
                           <div className="flex gap-2">
-                            <button type="button" className={`${btnCls} flex-1`} onClick={pedirCheckinNovo}>Cheguei a este lugar</button>
+                            <button type="button" className={`${btnCls} flex-1`} disabled={verificando} onClick={pedirCheckinNovo}>{verificando ? 'Verificando…' : 'Cheguei a este lugar'}</button>
                             <button type="button" className={btnSecCls} onClick={() => setNovoAberto(false)}>Cancelar</button>
                           </div>
                         </div>
@@ -1652,11 +1826,11 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
               })}
 
               {locais.length > 0 && !novoAberto && (
-                <button className={`${btnCls} mt-2 w-full`} disabled={localSel === null} onClick={() => {
+                <button className={`${btnCls} mt-2 w-full`} disabled={localSel === null || verificando} onClick={() => {
                   if (!plano) { setErro('Marque se o atendimento é pelo Plano Unimed ou Outro.'); return; }
-                  setErro(''); setInfo(''); setCamera('in');
+                  antesDeIniciar('in');
                 }}>
-                  {localSel === null ? 'Escolha o local acima' : 'Cheguei ao local'}
+                  {localSel === null ? 'Escolha o local acima' : verificando ? 'Verificando…' : 'Cheguei ao local'}
                 </button>
               )}
 
