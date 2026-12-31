@@ -139,7 +139,23 @@ function explicarErro(acao: string, err: { message?: string; code?: string } | n
   if (m.includes('jwt') || m.includes('expired')) {
     return `Não foi possível ${acao}: sua sessão expirou. Saia e entre de novo.`;
   }
-  return `Não foi possível ${acao}. Detalhe: ${err?.message ?? 'erro desconhecido'}.`;
+  // Erros comuns do banco, traduzidos
+  const c = err?.code ?? '';
+  if (c === '23505' || m.includes('duplicate key')) return `Não foi possível ${acao}: esse registro já existe (nome, e-mail ou data repetidos).`;
+  if (c === '23503' || m.includes('foreign key')) return `Não foi possível ${acao}: há outros dados ligados a ele (atendimentos, locais ou equipes).`;
+  if (c === '23514' || m.includes('check constraint')) return `Não foi possível ${acao}: algum valor está fora do permitido. Confira os campos.`;
+  if (c === '23502' || m.includes('null value')) return `Não foi possível ${acao}: falta preencher um campo obrigatório.`;
+  if (m.includes('already registered') || m.includes('already been registered') || m.includes('already exists') && m.includes('user')) return `Não foi possível ${acao}: esse e-mail já tem cadastro.`;
+  if (m.includes('invalid') && m.includes('email')) return `Não foi possível ${acao}: o e-mail não é válido.`;
+  if (m.includes('password') && (m.includes('at least') || m.includes('short') || m.includes('weak'))) return `Não foi possível ${acao}: a senha é muito curta ou fraca.`;
+  if (m.includes('could not find the function') || m.includes('schema cache') || c === 'PGRST202') return `Não foi possível ${acao}: o banco ainda não foi atualizado para esta função. Rode os blocos do passo a passo.`;
+  if (m.includes('timeout') || m.includes('timed out')) return `Não foi possível ${acao}: o servidor demorou para responder. Tente de novo.`;
+  if (m.includes('non-2xx') || m.includes('edge function') || m.includes('functionshttperror')) return `Não foi possível ${acao}: o serviço não respondeu. Tente de novo em instantes.`;
+  if (m.includes('not found') || m.includes('object not found')) return `Não foi possível ${acao}: o item não foi encontrado (pode já ter sido apagado).`;
+  // Mensagem já escrita em português pelas nossas funções do banco: mostra como está
+  const msg = err?.message ?? '';
+  if (/[ãõçéêáíóúâ]|\bnão\b|atendimento|aprendente/i.test(msg)) return `Não foi possível ${acao}: ${msg}`;
+  return `Não foi possível ${acao}. Tente de novo; se continuar, avise o suporte (código ${c || 'desconhecido'}).`;
 }
 
 // Caixa vermelha de erro, com botão para tentar de novo
@@ -2038,7 +2054,7 @@ function EquipeAtendimentos() {
 
   useEffect(() => {
     supabase.rpc('aplicador_minhas_equipes').then(({ data, error }) => {
-      if (error) { setErro('Não foi possível carregar suas equipes: ' + error.message); return; }
+      if (error) { setErro(explicarErro('carregar suas equipes', error)); return; }
       setEquipes((data ?? []) as MinhaEquipe[]);
     });
   }, []);
@@ -2047,7 +2063,7 @@ function EquipeAtendimentos() {
     if (equipes.length === 0) return;
     supabase.rpc('aplicador_atendimentos_equipe', { p_equipe_id: fEquipe ? Number(fEquipe) : null })
       .then(({ data, error }) => {
-        if (error) { setErro('Não foi possível carregar os atendimentos da equipe: ' + error.message); return; }
+        if (error) { setErro(explicarErro('carregar os atendimentos da equipe', error)); return; }
         setLinhas((data ?? []) as AtendEquipe[]);
         setPagina(0);
       });
@@ -2536,10 +2552,10 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
     for (const caminho of [l.checkin_foto, l.checkout_foto]) {
       if (!caminho) continue;
       const { error } = await supabase.storage.from('aplicador-fotos').remove([caminho]);
-      if (error) { setMsg('Falha ao apagar as fotos: ' + error.message); return; }
+      if (error) { setMsg(explicarErro('apagar as fotos do atendimento', error)); return; }
     }
     const { error } = await supabase.from('aplicador_atendimentos').delete().eq('id', l.id);
-    if (error) { setMsg('Falha ao excluir: ' + error.message); return; }
+    if (error) { setMsg(explicarErro('excluir o atendimento', error)); return; }
     setLinhas((atual) => atual.filter((x) => x.id !== l.id));
     setTotal((t) => Math.max(0, t - 1));
     setMsg('Atendimento excluído.');
@@ -2547,7 +2563,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
 
   async function exportarCsv() {
     const { data, error } = await montar().limit(2000);
-    if (error) { setMsg(error.message); return; }
+    if (error) { setMsg(explicarErro('exportar a planilha', error)); return; }
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""').replace(/\r?\n/g, ' ')}"`;
     const cab = ['Data', 'Aplicador', 'Aprendente', 'Local de início', 'Chegada', 'Saída', 'Duração (min)', 'Presença na chegada', 'Terminou em', 'Status', 'Resumo'];
     const rows = ((data ?? []) as unknown as Linha[]).map((l) => [
@@ -2778,7 +2794,7 @@ function AbaLocaisPendentes({ onMudou }: { onMudou: () => void }) {
       p_raio: aprovar ? Number(c.raio) || null : null,
     });
     setBusy(false);
-    if (error) { setMsg(error.message); return; }
+    if (error) { setMsg(explicarErro('concluir a análise do local', error)); return; }
     setMsg(aprovar ? 'Local aprovado. Os atendimentos feitos nele, com chegada e saída no ponto, passaram a Validado.' : 'Local recusado.');
     await carregar();
     onMudou();
@@ -2867,14 +2883,14 @@ function AbaAplicadores({ meuId }: { meuId: string }) {
       setEnviando(false);
       const r = data as { ok?: boolean; erro?: string } | null;
       if (error || !r?.ok) {
-        setMsg(r?.erro ?? 'Não foi possível criar o usuário' + (error ? ': ' + error.message : '.'));
+        setMsg(r?.erro ? explicarErro('criar o usuário', { message: r.erro }) : error ? explicarErro('criar o usuário', error) : 'Não foi possível criar o usuário. Tente de novo.');
         return;
       }
       setMsg(`Usuário criado. ${nome.trim().split(' ')[0]} já pode entrar com esse e-mail e a senha informada.`);
     } else {
       // Sem senha: só libera o acesso de uma conta que já existe
       const { error } = await supabase.rpc('aplicador_admin_vincular', { p_email: emailLimpo, p_nome: nome, p_papel: papel });
-      if (error) { setMsg(error.message); return; }
+      if (error) { setMsg(explicarErro('liberar o acesso', error)); return; }
       setMsg('Acesso liberado.');
     }
     setEmail(''); setNome(''); setSenha(''); carregar();
@@ -2984,7 +3000,7 @@ function AbaCriancas() {
   async function addCrianca(e: FormEvent) {
     e.preventDefault();
     const { error } = await supabase.from('aplicador_criancas').insert({ nome: nome.trim(), medico_id: medico || null });
-    setMsg(error ? error.message : 'Aprendente cadastrada.');
+    setMsg(error ? explicarErro('cadastrar a aprendente', error) : 'Aprendente cadastrada.');
     if (!error) { setNome(''); setMedico(''); carregar(); }
   }
 
@@ -3007,7 +3023,7 @@ function AbaCriancas() {
       crianca_id: Number(lCrianca), descricao: lDesc.trim(), endereco: lEnd.trim(),
       latitude: lat, longitude: lng, raio_metros: Number(lRaio) || 200,
     });
-    setMsg(error ? error.message : 'Local cadastrado.');
+    setMsg(error ? explicarErro('cadastrar o local', error) : 'Local cadastrado.');
     if (!error) { setLDesc(''); setLEnd(''); setLLat(''); setLLng(''); carregar(); }
   }
 
@@ -3173,7 +3189,7 @@ function AbaEquipes() {
   async function removerEquipe(eq: EquipeLinha) {
     if (!window.confirm(`Remover a equipe "${eq.nome}"? Os atendimentos não são apagados. As pessoas da equipe perdem a atribuição desta aprendente, a não ser que estejam em outra equipe dela.`)) return;
     const { error } = await supabase.from('aplicador_equipes').delete().eq('id', eq.id);
-    setMsg(error ? 'Não foi possível remover: ' + error.message : 'Equipe removida.');
+    setMsg(error ? explicarErro('remover a equipe', error) : 'Equipe removida.');
     carregar();
   }
 
@@ -3181,7 +3197,7 @@ function AbaEquipes() {
     const id = addAp[eq.id];
     if (!id) return;
     const { error } = await supabase.from('aplicador_equipe_aplicadores').insert({ equipe_id: eq.id, aplicador_id: id });
-    setMsg(error ? 'Não foi possível incluir: ' + error.message : 'Aplicador incluído na equipe.');
+    setMsg(error ? explicarErro('incluir o aplicador na equipe', error) : 'Aplicador incluído na equipe.');
     setAddAp({ ...addAp, [eq.id]: '' });
     carregar();
   }
@@ -3190,7 +3206,7 @@ function AbaEquipes() {
     const doTime = membros.filter((m) => m.equipe_id === eq.id);
     if (doTime.length <= 1) { setMsg('A equipe precisa de pelo menos um aplicador.'); return; }
     const { error } = await supabase.from('aplicador_equipe_aplicadores').delete().eq('equipe_id', eq.id).eq('aplicador_id', aplicadorId);
-    setMsg(error ? 'Não foi possível tirar: ' + error.message : 'Aplicador retirado da equipe.');
+    setMsg(error ? explicarErro('tirar o aplicador da equipe', error) : 'Aplicador retirado da equipe.');
     carregar();
   }
 
