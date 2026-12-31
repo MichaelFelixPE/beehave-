@@ -1203,6 +1203,7 @@ interface Sessao {
   id: number;
   checkin_em: string;
   checkin_no_local: boolean | null;
+  plano?: string | null; // tipo gravado no banco: 'unimed' ou 'beehave' (Outro)
   aplicador_locais: { descricao: string; status: string; aplicador_criancas: { nome: string } | null } | null;
 }
 interface Feito {
@@ -1316,12 +1317,43 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       return v === 'unimed' || v === 'beehave' ? v : '';
     } catch { return ''; }
   }
-  // Grava no atendimento que acabou de começar se ele é pelo plano ou Beehave
+  // Tipo escolhido no check-in fica guardado no celular até o banco confirmar que gravou certo.
+  // Enquanto não confirmar, o atendimento mostra um alerta vermelho e não pode ser finalizado.
+  const chavePendente = `beehave_plano_pendente_${perfil.id}`;
+  const [planoEsperado, setPlanoEsperado] = useState<PlanoAtendimento | ''>(() => {
+    try { const v = localStorage.getItem(`beehave_plano_pendente_${perfil.id}`); return v === 'unimed' || v === 'beehave' ? v : ''; } catch { return ''; }
+  });
+  const [corrigindoPlano, setCorrigindoPlano] = useState(false);
+  const planoEsperadoRef = useRef(planoEsperado);
+  planoEsperadoRef.current = planoEsperado;
+  function guardarEsperado(v: PlanoAtendimento | '') {
+    setPlanoEsperado(v);
+    try { if (v) localStorage.setItem(chavePendente, v); else localStorage.removeItem(chavePendente); } catch { /* sem problema */ }
+  }
+  // Grava o tipo no atendimento em andamento (tenta até 3 vezes)
+  async function gravarPlano(valor: PlanoAtendimento): Promise<boolean> {
+    for (let i = 0; i < 3; i++) {
+      const { error } = await supabase.rpc('aplicador_definir_plano', { p_plano: valor });
+      if (!error) return true;
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+    return false;
+  }
   async function salvarPlano(criancaId: number): Promise<string> {
     if (!plano) return '';
     try { localStorage.setItem(chavePlano(criancaId), plano); } catch { /* sem problema */ }
-    const { error } = await supabase.rpc('aplicador_definir_plano', { p_plano: plano });
-    return error ? ' Atenção: não foi possível marcar se é Unimed ou Outro. Avise o administrador.' : '';
+    guardarEsperado(plano);
+    await gravarPlano(plano);
+    return ''; // a conferência com o banco é feita ao recarregar (alerta vermelho se não bateu)
+  }
+  // Troca/corrige o tipo durante o atendimento
+  async function corrigirPlano(valor: PlanoAtendimento) {
+    setCorrigindoPlano(true);
+    guardarEsperado(valor);
+    const ok = await gravarPlano(valor);
+    setCorrigindoPlano(false);
+    if (!ok) setErro('Não foi possível gravar o tipo do atendimento. Confira a internet e toque de novo.');
+    await carregar();
   }
   // Antes de abrir a câmera do check-in: trava de horário (Unimed) e aviso de feriado (todos)
   const [verificando, setVerificando] = useState(false);
@@ -1416,7 +1448,7 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       supabase.from('aplicador_locais').select('id, crianca_id, descricao').eq('sugerido_por', perfil.id).eq('status', 'pendente'),
       supabase
         .from('aplicador_atendimentos')
-        .select('id, checkin_em, checkin_no_local, aplicador_locais(descricao, status, aplicador_criancas(nome))')
+        .select('id, checkin_em, checkin_no_local, plano, aplicador_locais(descricao, status, aplicador_criancas(nome))')
         .eq('aplicador_id', perfil.id)
         .eq('status', 'em_andamento')
         .maybeSingle(),
@@ -1449,7 +1481,12 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
     setLocais(((l.data ?? []) as unknown as LocalOpcao[]).filter((x) => minhas.has(x.crianca_id)));
     setCriancas(((c.data ?? []) as CriancaOpcao[]).filter((x) => minhas.has(x.id)));
     setPendentes(((p.data ?? []) as unknown as (Pendente & { crianca_id: number })[]).filter((x) => minhas.has(x.crianca_id)));
-    setSessao((s.data ?? null) as unknown as Sessao | null);
+    const sessaoAtual = (s.data ?? null) as unknown as Sessao | null;
+    setSessao(sessaoAtual);
+    // Banco confirmou o tipo escolhido: não precisa mais guardar no celular
+    if (s.error) { /* sem conexão: não mexe no que está guardado */ }
+    else if (!sessaoAtual) guardarEsperado('');
+    else if (sessaoAtual.plano && sessaoAtual.plano === planoEsperadoRef.current) guardarEsperado('');
     setFeitos((feitosRes.data ?? []) as unknown as Feito[]);
   }, [perfil.id]);
 
@@ -1606,6 +1643,10 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   }
 
   function pedirCheckout() {
+    if (planoDivergente) {
+      setErro('Antes de finalizar, confirme se o atendimento é Plano Unimed ou Outro (quadro vermelho acima).');
+      return;
+    }
     if (pedeAtividade && !ativ) {
       setErro('Escolha a atividade desenvolvida.');
       return;
@@ -1623,6 +1664,9 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
   }
 
   const segundos = sessao ? Math.max(0, Math.floor((agora - Date.parse(sessao.checkin_em)) / 1000)) : 0;
+  // O tipo gravado no banco é diferente do escolhido no check-in (ou não foi gravado)
+  // Também quando o banco está sem tipo nenhum (ex.: gravação falhou e o celular não lembra a escolha)
+  const planoDivergente = !!sessao && 'plano' in sessao && (sessao.plano == null || (!!planoEsperado && sessao.plano !== planoEsperado));
 
   return (
     <div className="space-y-5">
@@ -1667,6 +1711,30 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
             {sessao.aplicador_locais?.aplicador_criancas?.nome ?? 'Atendimento'} · {sessao.aplicador_locais?.descricao}
           </h2>
           <p className="text-sm text-gray-500">Chegada às {fmtDataHora(sessao.checkin_em)}</p>
+          {sessao.plano && !planoDivergente && (
+            <p className={`mt-2 inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${sessao.plano === 'unimed' ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : 'bg-amber-50 text-amber-900 ring-amber-200'}`}>
+              {sessao.plano === 'unimed' ? 'Plano Unimed' : 'Outro'}
+            </p>
+          )}
+          {planoDivergente && (
+            <div role="alert" className="mt-3 rounded-xl bg-red-50 p-3 ring-2 ring-red-300">
+              <p className="text-sm font-bold text-red-800">⚠ O tipo deste atendimento não foi registrado corretamente</p>
+              <p className="mt-1 text-sm text-red-800">
+                {planoEsperado
+                  ? <>Você escolheu <strong>{planoEsperado === 'unimed' ? 'Plano Unimed' : 'Outro'}</strong>, mas o sistema está com <strong>{sessao.plano === 'unimed' ? 'Plano Unimed' : sessao.plano ? 'Outro' : 'nenhum'}</strong>.</>
+                  : <>O sistema está sem o tipo deste atendimento.</>}
+                {' '}Confirme abaixo. Sem isso, o atendimento não pode ser finalizado.
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                {(['unimed', 'beehave'] as PlanoAtendimento[]).map((t) => (
+                  <button key={t} type="button" disabled={corrigindoPlano} onClick={() => corrigirPlano(t)}
+                    className={`${t === planoEsperado ? btnCls : btnSecCls} flex items-center justify-center text-center`}>
+                    {corrigindoPlano ? 'Gravando…' : t === 'unimed' ? 'É Plano Unimed' : 'É Outro'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {sessao.aplicador_locais?.status === 'pendente' && (
             <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
               Local novo aguardando aprovação do administrador. Este atendimento ficará marcado para revisão até a aprovação.
@@ -2237,7 +2305,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
     setEd({
       id: l.id, status: l.status, observacao: l.observacao_admin ?? '', resumo: l.resumo ?? '',
       checkin_em: paraInputLocal(l.checkin_em), checkout_em: paraInputLocal(l.checkout_em),
-      ...(l.plano ? { plano: l.plano } : {}),
+      ...('plano' in l ? { plano: l.plano ?? '' } : {}),
     });
   }
 
@@ -2373,6 +2441,9 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
             Chegada: {l.checkin_no_local ? 'no local' : 'fora do local'}{l.checkin_dist_m !== null && ` (${Math.round(l.checkin_dist_m)} m)`} ·
             Saída: {l.checkout_no_local === null ? '—' : l.checkout_no_local ? 'no local' : 'em outro local'}{l.checkout_dist_m !== null && ` (${Math.round(l.checkout_dist_m)} m do local de chegada)`}
           </p>
+          {'plano' in l && !l.plano && (
+            <p className="mt-1 mr-1 inline-block rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-800 ring-1 ring-red-200">Sem tipo (Unimed/Outro) — corrija em Editar</p>
+          )}
           {l.plano && (
             <p className={`mt-1 mr-1 inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${l.plano === 'unimed' ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : 'bg-amber-50 text-amber-900 ring-amber-200'}`}>
               {l.plano === 'unimed' ? 'Plano Unimed' : 'Outro'}
@@ -2415,10 +2486,11 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
                   <input id="e-out" type="datetime-local" className={inputCls} value={ed.checkout_em} onChange={(e) => setEd({ ...ed, checkout_em: e.target.value })} />
                 </div>
               </div>
-              {ed.plano && (
+              {ed.plano !== undefined && (
                 <div>
                   <label className={labelCls} htmlFor="e-plano">Tipo do atendimento</label>
                   <select id="e-plano" className={inputCls} value={ed.plano} onChange={(e) => setEd({ ...ed, plano: e.target.value })}>
+                    {!ed.plano && <option value="">Escolha…</option>}
                     <option value="unimed">Plano Unimed</option>
                     <option value="beehave">Outro</option>
                   </select>
