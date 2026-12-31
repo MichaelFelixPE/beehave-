@@ -675,21 +675,28 @@ async function feriadosDaCidade(cidade: string, uf: string, ano: number): Promis
   return {};
 }
 
+// Onde o profissional está agora: posição do GPS e cidade/estado (no máximo ~14 s; nunca trava)
+type LocalAtual = { lat: number; lng: number; cidade: string | null; uf: string | null };
+async function localAtual(): Promise<LocalAtual | null> {
+  try {
+    const pos = await Promise.race([obterPosicao(), new Promise<null>((r) => setTimeout(() => r(null), 8000))]);
+    if (!pos) return null;
+    const lugar = await cidadePeloGps(pos.lat, pos.lng);
+    return { lat: pos.lat, lng: pos.lng, cidade: lugar?.cidade ?? null, uf: lugar?.uf ?? null };
+  } catch {
+    return null;
+  }
+}
+
 // Diz se HOJE é feriado no lugar onde o profissional está. Nunca trava: se algo falhar, devolve só o nacional.
-async function feriadoHojeAqui(): Promise<string | null> {
+async function feriadoHojeAqui(aqui: LocalAtual | null): Promise<string | null> {
   const hoje = new Date();
   const iso = dataISO(hoje);
   const nacional = feriadosNacionais(hoje.getFullYear())[iso];
   if (nacional) return nacional;
+  if (!aqui?.cidade || !aqui.uf) return null;
   try {
-    const pos = await Promise.race([
-      obterPosicao(),
-      new Promise<null>((r) => setTimeout(() => r(null), 8000)),
-    ]);
-    if (!pos) return null;
-    const lugar = await cidadePeloGps(pos.lat, pos.lng);
-    if (!lugar) return null;
-    const lista = await feriadosDaCidade(lugar.cidade, lugar.uf, hoje.getFullYear());
+    const lista = await feriadosDaCidade(aqui.cidade, aqui.uf, hoje.getFullYear());
     return lista[iso.slice(5)] ?? null;
   } catch {
     return null;
@@ -1330,43 +1337,68 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
     setPlanoEsperado(v);
     try { if (v) localStorage.setItem(chavePendente, v); else localStorage.removeItem(chavePendente); } catch { /* sem problema */ }
   }
-  // Grava o tipo no atendimento em andamento (tenta até 3 vezes)
-  async function gravarPlano(valor: PlanoAtendimento): Promise<boolean> {
+  // Grava o tipo no atendimento em andamento (tenta até 3 vezes).
+  // 'fora': o servidor recusou Unimed porque a chegada foi fora das 06:00–20:00 no fuso do local.
+  const [foraHorario, setForaHorario] = useState(false);
+  async function gravarPlano(valor: PlanoAtendimento): Promise<'ok' | 'fora' | 'erro'> {
+    const aqui = aquiRef.current;
     for (let i = 0; i < 3; i++) {
-      const { error } = await supabase.rpc('aplicador_definir_plano', { p_plano: valor });
-      if (!error) return true;
+      let { error } = await supabase.rpc('aplicador_definir_plano', {
+        p_plano: valor, p_uf: aqui?.uf ?? null, p_lat: aqui?.lat ?? null, p_lng: aqui?.lng ?? null,
+      });
+      // Banco ainda com a versão antiga da função (só p_plano)
+      if (error && /p_uf|function|schema cache/i.test(error.message) && !/UNIMED_FORA_HORARIO/.test(error.message)) {
+        ({ error } = await supabase.rpc('aplicador_definir_plano', { p_plano: valor }));
+      }
+      if (!error) { setForaHorario(false); return 'ok'; }
+      if (/UNIMED_FORA_HORARIO/.test(error.message)) { setForaHorario(true); return 'fora'; }
       await new Promise((r) => setTimeout(r, 1200));
     }
-    return false;
+    return 'erro';
   }
   async function salvarPlano(criancaId: number): Promise<string> {
     if (!plano) return '';
     try { localStorage.setItem(chavePlano(criancaId), plano); } catch { /* sem problema */ }
     guardarEsperado(plano);
-    await gravarPlano(plano);
+    const r = await gravarPlano(plano);
+    if (r === 'fora') { guardarEsperado(''); return ' Atenção: pelo horário do servidor, a chegada foi fora das 06:00–20:00, então este atendimento NÃO pode ser Plano Unimed. Marque como Outro e fale com o administrativo.'; }
     return ''; // a conferência com o banco é feita ao recarregar (alerta vermelho se não bateu)
   }
   // Troca/corrige o tipo durante o atendimento
   async function corrigirPlano(valor: PlanoAtendimento) {
     setCorrigindoPlano(true);
     guardarEsperado(valor);
-    const ok = await gravarPlano(valor);
+    if (!aquiRef.current) aquiRef.current = await localAtual(); // app foi reaberto: pega o local de novo para o fuso
+    const r = await gravarPlano(valor);
     setCorrigindoPlano(false);
-    if (!ok) setErro('Não foi possível gravar o tipo do atendimento. Confira a internet e toque de novo.');
+    if (r === 'fora') guardarEsperado('');
+    if (r === 'erro') setErro('Não foi possível gravar o tipo do atendimento. Confira a internet e toque de novo.');
     await carregar();
   }
   // Antes de abrir a câmera do check-in: trava de horário (Unimed) e aviso de feriado (todos)
   const [verificando, setVerificando] = useState(false);
   const [avisoFeriado, setAvisoFeriado] = useState<{ nome: string; destino: 'in' | 'novo' } | null>(null);
+  // Local do check-in (estado + coordenadas): o servidor usa para saber o fuso horário daquele lugar
+  const aquiRef = useRef<LocalAtual | null>(null);
   async function antesDeIniciar(destino: 'in' | 'novo') {
-    if (plano === 'unimed' && !horarioUnimedOk()) {
-      setErro('Atendimentos pelo Plano Unimed só podem ser iniciados entre 06:00 e 20:00.');
-      return;
-    }
     setErro(''); setInfo('');
     setVerificando(true);
-    // No máximo 15 s de espera; se demorar, segue sem aviso (o download continua e fica guardado para a próxima vez)
-    const nome = await Promise.race([feriadoHojeAqui(), new Promise<null>((r) => setTimeout(() => r(null), 15000))]);
+    const aqui = await localAtual();
+    aquiRef.current = aqui;
+    if (plano === 'unimed') {
+      // Quem decide a hora é o SERVIDOR, no fuso do local onde a pessoa está (mudar o relógio do celular não adianta)
+      const { data, error } = await supabase.rpc('aplicador_horario_unimed_ok', {
+        p_uf: aqui?.uf ?? null, p_lat: aqui?.lat ?? null, p_lng: aqui?.lng ?? null,
+      });
+      const ok = error ? horarioUnimedOk() : data === true; // se o banco ainda não tiver a função, usa o relógio do celular
+      if (!ok) {
+        setVerificando(false);
+        setErro('Atendimentos pelo Plano Unimed só podem ser iniciados entre 06:00 e 20:00 (horário do local do atendimento).');
+        return;
+      }
+    }
+    // Aviso de feriado: no máximo 15 s; se demorar, segue sem aviso (a lista fica guardada para a próxima vez)
+    const nome = await Promise.race([feriadoHojeAqui(aqui), new Promise<null>((r) => setTimeout(() => r(null), 15000))]);
     setVerificando(false);
     if (nome) { setAvisoFeriado({ nome, destino }); return; }
     setCamera(destino);
@@ -1725,6 +1757,11 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
                   : <>O sistema está sem o tipo deste atendimento.</>}
                 {' '}Confirme abaixo. Sem isso, o atendimento não pode ser finalizado.
               </p>
+              {foraHorario && (
+                <p className="mt-2 rounded-lg bg-white p-2 text-sm font-semibold text-red-800 ring-1 ring-red-200">
+                  Pelo horário do servidor, a chegada foi fora das 06:00–20:00 no local do atendimento. Ele não pode ser Plano Unimed: marque "É Outro" e fale com o administrativo.
+                </p>
+              )}
               <div className="mt-3 grid grid-cols-2 gap-2">
                 {(['unimed', 'beehave'] as PlanoAtendimento[]).map((t) => (
                   <button key={t} type="button" disabled={corrigindoPlano} onClick={() => corrigirPlano(t)}
