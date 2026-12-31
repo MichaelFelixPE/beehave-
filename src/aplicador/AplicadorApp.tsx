@@ -694,7 +694,16 @@ async function feriadoHojeAqui(aqui: LocalAtual | null): Promise<string | null> 
   const iso = dataISO(hoje);
   const nacional = feriadosNacionais(hoje.getFullYear())[iso];
   if (nacional) return nacional;
-  if (!aqui?.cidade || !aqui.uf) return null;
+  if (!aqui?.uf) return null;
+  // Feriados decretados de última hora, cadastrados pelo admin (estado inteiro ou só uma cidade)
+  try {
+    const { data } = await supabase.from('aplicador_feriados_extra').select('nome, cidade').eq('data', iso).eq('uf', aqui.uf);
+    const norm = (t: string) => semAcento(t).replace(/[^a-z0-9]/g, '');
+    const extra = ((data ?? []) as { nome: string; cidade: string | null }[])
+      .find((f) => !f.cidade || (aqui.cidade && norm(f.cidade) === norm(aqui.cidade)));
+    if (extra) return extra.nome;
+  } catch { /* segue para a lista pública */ }
+  if (!aqui.cidade) return null;
   try {
     const lista = await feriadosDaCidade(aqui.cidade, aqui.uf, hoje.getFullYear());
     return lista[iso.slice(5)] ?? null;
@@ -901,10 +910,11 @@ function tipoDoLocal(descricao: string | null): 'Casa' | 'Escola' | 'Clínica' |
   return descricao.split(' – ')[0].trim();
 }
 
+// A ficha calcula SEMPRE pelos horários de chegada e saída (se o admin corrigir um horário, a ficha já sai certa).
+// A duração gravada só é usada se faltar o horário de saída.
 function minutosDoAtendimento(a: DadosFicha['atendimentos'][number]): number {
-  if (a.duracao_min != null) return Math.round(Number(a.duracao_min));
-  if (!a.checkout_em) return 0;
-  return Math.max(0, Math.round((Date.parse(a.checkout_em) - Date.parse(a.checkin_em)) / 60000));
+  if (a.checkout_em) return Math.max(0, Math.round((Date.parse(a.checkout_em) - Date.parse(a.checkin_em)) / 60000));
+  return a.duracao_min != null ? Math.max(0, Math.round(Number(a.duracao_min))) : 0;
 }
 function horasTexto(min: number): string {
   const h = Math.floor(min / 60), m = min % 60;
@@ -2096,7 +2106,7 @@ function EquipeAtendimentos() {
 }
 
 // ===== AdminPanel.tsx =====
-type Aba = 'atendimentos' | 'locais' | 'aplicadores' | 'criancas' | 'atribuicoes' | 'equipes' | 'senhas';
+type Aba = 'atendimentos' | 'locais' | 'aplicadores' | 'criancas' | 'atribuicoes' | 'equipes' | 'senhas' | 'feriados';
 
 function AdminPanel({ perfil }: { perfil: Perfil }) {
   const leitura = perfil.papel !== 'admin' && perfil.papel !== 'aplicador';
@@ -2116,6 +2126,7 @@ function AdminPanel({ perfil }: { perfil: Perfil }) {
         { id: 'atribuicoes', nome: 'Atribuições' },
         { id: 'equipes', nome: 'Equipes' },
         { id: 'senhas', nome: 'Senhas Unimed' },
+        { id: 'feriados', nome: 'Feriados' },
       ];
   const [aba, setAba] = useState<Aba>('atendimentos');
   useEffect(() => { contarPendentes(); }, [contarPendentes, aba]);
@@ -2137,6 +2148,133 @@ function AdminPanel({ perfil }: { perfil: Perfil }) {
       {aba === 'atribuicoes' && <AbaAtribuicoes />}
       {aba === 'equipes' && <AbaEquipes />}
       {aba === 'senhas' && <AbaSenhasUnimed />}
+      {aba === 'feriados' && <AbaFeriados />}
+    </div>
+  );
+}
+
+/* ====================== FERIADOS (decretos de última hora) ====================== */
+// Os nacionais, estaduais e municipais fixos já são avisados sozinhos. Aqui o admin cadastra os decretados
+// de última hora (ex.: prefeitura decretou feriado amanhã). Vale para o estado inteiro ou só para uma cidade.
+const UFS = ['AC', 'AL', 'AM', 'AP', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MG', 'MS', 'MT', 'PA', 'PB', 'PE', 'PI', 'PR', 'RJ', 'RN', 'RO', 'RR', 'RS', 'SC', 'SE', 'SP', 'TO'];
+interface FeriadoExtra { id: number; data: string; uf: string; cidade: string | null; nome: string }
+
+function AbaFeriados() {
+  const [lista, setLista] = useState<FeriadoExtra[]>([]);
+  const [data, setData] = useState('');
+  const [uf, setUf] = useState('PE');
+  const [cidade, setCidade] = useState('');
+  const [nome, setNome] = useState('');
+  const [cidadesUf, setCidadesUf] = useState<string[]>([]);
+  const [erro, setErro] = useState('');
+  const [msg, setMsg] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const [tentativa, setTentativa] = useState(0);
+  const [verAntigos, setVerAntigos] = useState(false);
+  const hoje = dataISO(new Date());
+
+  useEffect(() => {
+    setErro('');
+    let q = supabase.from('aplicador_feriados_extra').select('id, data, uf, cidade, nome').order('data', { ascending: !verAntigos });
+    if (!verAntigos) q = q.gte('data', hoje);
+    q.limit(100).then(({ data: d, error }) => {
+      if (error) { setErro(explicarErro('carregar os feriados cadastrados', error)); return; }
+      setLista((d ?? []) as FeriadoExtra[]);
+    });
+  }, [tentativa, verAntigos, hoje]);
+
+  // Lista de cidades do estado (IBGE) para sugerir o nome certinho
+  useEffect(() => {
+    setCidadesUf([]);
+    fetch(`https://servicodados.ibge.gov.br/api/v1/localidades/estados/${uf}/municipios`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((l: { nome: string }[]) => setCidadesUf(l.map((x) => x.nome)))
+      .catch(() => { /* sem sugestões, digita à mão */ });
+  }, [uf]);
+
+  async function salvar() {
+    setErro(''); setMsg('');
+    if (!data) { setErro('Escolha a data do feriado.'); return; }
+    if (nome.trim().length < 2) { setErro('Escreva o nome do feriado (ex.: Feriado decretado pela prefeitura).'); return; }
+    const c = cidade.trim();
+    if (c && cidadesUf.length > 0 && !cidadesUf.some((x) => semAcento(x) === semAcento(c))) {
+      setErro(`Não encontrei a cidade "${c}" em ${uf}. Escolha um nome da lista de sugestões.`);
+      return;
+    }
+    setSalvando(true);
+    const { error } = await supabase.from('aplicador_feriados_extra').insert({ data, uf, cidade: c || null, nome: nome.trim().slice(0, 80) });
+    setSalvando(false);
+    if (error) { setErro(explicarErro('salvar o feriado', error)); return; }
+    setMsg(`Feriado salvo. Quem fizer check-in ${c ? `em ${c}` : `em qualquer cidade de ${uf}`} no dia ${data.split('-').reverse().join('/')} vai receber o aviso.`);
+    setData(''); setCidade(''); setNome('');
+    setTentativa((t) => t + 1);
+  }
+
+  async function remover(f: FeriadoExtra) {
+    if (!window.confirm(`Remover o feriado "${f.nome}" de ${f.data.split('-').reverse().join('/')}?`)) return;
+    const { error } = await supabase.from('aplicador_feriados_extra').delete().eq('id', f.id);
+    if (error) { setErro(explicarErro('remover o feriado', error)); return; }
+    setLista((l) => l.filter((x) => x.id !== f.id));
+    setMsg('Feriado removido.');
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className={`${cardCls} space-y-3`}>
+        <div>
+          <h2 className="text-lg font-bold text-gray-900">Feriados decretados</h2>
+          <p className="text-sm text-gray-500">
+            Os feriados nacionais, estaduais e municipais de data fixa já são avisados sozinhos. Cadastre aqui os decretados de última hora.
+          </p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor="fe-data" className={labelCls}>Data</label>
+            <input id="fe-data" type="date" min={hoje} className={inputCls} value={data} onChange={(e) => setData(e.target.value)} />
+          </div>
+          <div>
+            <label htmlFor="fe-uf" className={labelCls}>Estado</label>
+            <select id="fe-uf" className={inputCls} value={uf} onChange={(e) => { setUf(e.target.value); setCidade(''); }}>
+              {UFS.map((x) => <option key={x} value={x}>{x}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="fe-cid" className={labelCls}>Cidade</label>
+            <input id="fe-cid" list="fe-cidades" maxLength={60} className={inputCls} value={cidade} onChange={(e) => setCidade(e.target.value)}
+              placeholder="Deixe em branco para o estado inteiro" />
+            <datalist id="fe-cidades">{cidadesUf.map((x) => <option key={x} value={x} />)}</datalist>
+          </div>
+          <div>
+            <label htmlFor="fe-nome" className={labelCls}>Nome do feriado</label>
+            <input id="fe-nome" maxLength={80} className={inputCls} value={nome} onChange={(e) => setNome(e.target.value)}
+              placeholder="Ex.: Feriado decretado pela prefeitura" />
+          </div>
+        </div>
+        <AvisoErro texto={erro} />
+        {msg && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{msg}</p>}
+        <button type="button" className={`${btnCls} w-full sm:w-auto`} disabled={salvando} onClick={salvar}>
+          {salvando ? 'Salvando…' : 'Salvar feriado'}
+        </button>
+      </div>
+
+      <div className={cardCls}>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-bold text-gray-900">{verAntigos ? 'Todos os feriados cadastrados' : 'Próximos feriados cadastrados'}</h3>
+          <button type="button" className="text-sm font-medium text-gray-500 underline underline-offset-2 hover:text-gray-900" onClick={() => setVerAntigos((v) => !v)}>
+            {verAntigos ? 'Ver só os próximos' : 'Ver também os antigos'}
+          </button>
+        </div>
+        {lista.length === 0 && <p className="text-sm text-gray-600">Nenhum feriado cadastrado.</p>}
+        {lista.map((f) => (
+          <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 py-3 first:border-0">
+            <div>
+              <p className="font-semibold text-gray-900">{f.data.split('-').reverse().join('/')} · {f.nome}</p>
+              <p className="text-sm text-gray-500">{f.cidade ? `${f.cidade} – ${f.uf}` : `Estado inteiro (${f.uf})`}</p>
+            </div>
+            <button type="button" className={btnSecCls} onClick={() => remover(f)}>Remover</button>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -2365,15 +2503,28 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
 
   async function salvarEdicao() {
     if (!ed) return;
-    const { error } = await supabase.from('aplicador_atendimentos').update({
+    // Confere os horários antes de salvar
+    const ini = ed.checkin_em ? new Date(ed.checkin_em) : null;
+    const fimEd = ed.checkout_em ? new Date(ed.checkout_em) : null;
+    if (!ini || isNaN(ini.getTime())) { setMsg('Preencha a data e a hora de chegada.'); return; }
+    if (fimEd && isNaN(fimEd.getTime())) { setMsg('A data e a hora de saída estão incompletas.'); return; }
+    if (fimEd && fimEd <= ini) { setMsg('A saída precisa ser depois da chegada. Confira os horários.'); return; }
+    if (fimEd && fimEd.getTime() - ini.getTime() > 12 * 3600000) { setMsg('O atendimento ficaria com mais de 12 horas. Confira as datas de chegada e saída.'); return; }
+    const dados = {
       status: ed.status,
       observacao_admin: ed.observacao || null,
       resumo: ed.resumo || null,
-      checkin_em: new Date(ed.checkin_em).toISOString(),
-      checkout_em: ed.checkout_em ? new Date(ed.checkout_em).toISOString() : null,
+      checkin_em: ini.toISOString(),
+      checkout_em: fimEd ? fimEd.toISOString() : null,
       ...(ed.plano ? { plano: ed.plano } : {}),
-    }).eq('id', ed.id);
-    if (error) { setMsg(error.message); return; }
+    };
+    // Atualiza também a duração, para as listas e a planilha baterem com a ficha
+    const duracao = fimEd ? Math.round((fimEd.getTime() - ini.getTime()) / 60000) : null;
+    let { error } = await supabase.from('aplicador_atendimentos').update({ ...dados, duracao_min: duracao }).eq('id', ed.id);
+    if (error && /duracao_min|generated|column/i.test(error.message)) {
+      ({ error } = await supabase.from('aplicador_atendimentos').update(dados).eq('id', ed.id));
+    }
+    if (error) { setMsg(explicarErro('salvar a alteração', error)); return; }
     setMsg('Alteração salva (e registrada na auditoria).');
     setEd(null);
     carregar();
