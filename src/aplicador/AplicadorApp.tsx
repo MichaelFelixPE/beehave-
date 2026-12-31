@@ -315,7 +315,7 @@ function Camera({ titulo, onCapturar, onCancelar }: Props) {
 // para que todos vejam e aceitem de novo.
 const TERMO_VERSAO = '2';
 const EMPRESA = {
-  razaoSocial: 'Pandora Psicologia ACs associados',
+  razaoSocial: 'Pandora Psicologia ACs Associados',
   cnpj: '55.945.950/0001-48',
   email: '[e-mail de contato]',
   prazoAtendimentos: '5 anos',
@@ -2534,6 +2534,7 @@ interface Linha {
   checkout_dist_m: number | null;
   checkout_endereco?: string | null;
   plano?: string | null;
+  atividade?: string | null;
   resumo: string | null;
   observacao_admin: string | null;
   checkin_foto: string | null;
@@ -2566,6 +2567,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
   const [fAte, setFAte] = useState('');
   const [fStatus, setFStatus] = useState('');
   const [fEquipe, setFEquipe] = useState('');
+  const [fTipo, setFTipo] = useState(''); // '', 'unimed', 'beehave' (Outro) ou 'sem'
   const [equipesF, setEquipesF] = useState<(EquipeLinha & { membros: string[] })[]>([]);
   const [aplicadores, setAplicadores] = useState<Opcao[]>([]);
   const [criancas, setCriancas] = useState<Opcao[]>([]);
@@ -2610,12 +2612,14 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
     if (fAplicador) q = q.eq('aplicador_id', fAplicador);
     if (fCrianca) q = q.eq('crianca_id', fCrianca);
     if (fStatus) q = q.eq('status', fStatus);
+    if (fTipo === 'sem') q = q.is('plano', null);
+    else if (fTipo) q = q.eq('plano', fTipo);
     const eq = equipesF.find((x) => String(x.id) === fEquipe);
     if (eq) q = q.eq('crianca_id', eq.crianca_id).in('aplicador_id', eq.membros);
     if (fDe) q = q.gte('checkin_em', new Date(fDe + 'T00:00:00').toISOString());
     if (fAte) q = q.lte('checkin_em', new Date(fAte + 'T23:59:59').toISOString());
     return q.order('checkin_em', { ascending: false });
-  }, [fAplicador, fCrianca, fStatus, fDe, fAte, fEquipe, equipesF]);
+  }, [fAplicador, fCrianca, fStatus, fDe, fAte, fEquipe, fTipo, equipesF]);
 
   const carregar = useCallback(async () => {
     const { data, count, error } = await montar().range(pagina * POR_PAGINA, pagina * POR_PAGINA + POR_PAGINA - 1);
@@ -2694,18 +2698,21 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
     const { data, error } = await montar().limit(2000);
     if (error) { setMsg(explicarErro('exportar a planilha', error)); return; }
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""').replace(/\r?\n/g, ' ')}"`;
-    const cab = ['Data', 'Aplicador', 'Aprendente', 'Local de início', 'Chegada', 'Saída', 'Duração (min)', 'Presença na chegada', 'Terminou em', 'Status', 'Resumo'];
+    const cab = ['Data', 'Aplicador', 'Aprendente', 'Tipo', 'Local de início', 'Chegada', 'Saída', 'Duração (min)', 'Presença na chegada', 'Terminou em', 'Status', 'Atividade', 'Resumo'];
     const rows = ((data ?? []) as unknown as Linha[]).map((l) => [
-      fmtDataHora(l.checkin_em).slice(0, 8), l.aplicador_usuarios?.nome, l.aplicador_criancas?.nome, l.aplicador_locais?.descricao,
+      fmtDataHora(l.checkin_em).slice(0, 8), l.aplicador_usuarios?.nome, l.aplicador_criancas?.nome,
+      l.plano === 'unimed' ? 'Plano Unimed' : l.plano === 'beehave' ? 'Outro' : 'Sem tipo',
+      l.aplicador_locais?.descricao,
       fmtDataHora(l.checkin_em), fmtDataHora(l.checkout_em), l.duracao_min,
       l.checkin_no_local ? 'Sim' : 'Não',
       l.checkout_endereco || (l.checkout_no_local === false ? 'Outro local' : l.checkout_no_local ? 'Mesmo local' : '—'),
-      l.status, l.resumo,
+      l.status === 'finalizado' ? 'Validado' : l.status === 'revisar' ? 'Revisar' : l.status === 'em_andamento' ? 'Em andamento' : l.status,
+      l.atividade ?? '', l.resumo,
     ].map(esc).join(';'));
     const csv = '\uFEFF' + [cab.map(esc).join(';'), ...rows].join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    a.download = 'atendimentos.csv';
+    a.download = fTipo === 'unimed' ? 'atendimentos_unimed.csv' : fTipo === 'beehave' ? 'atendimentos_outro.csv' : 'atendimentos.csv';
     a.click();
     URL.revokeObjectURL(a.href);
     supabase.rpc('aplicador_registrar', { p_acao: 'exportou_csv', p_detalhe: { linhas: rows.length } });
@@ -2745,6 +2752,15 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
             <option value="finalizado">Validado</option>
             <option value="revisar">Revisar</option>
             <option value="em_andamento">Em andamento</option>
+          </select>
+        </div>
+        <div>
+          <label className={labelCls} htmlFor="f-tipo">Tipo</label>
+          <select id="f-tipo" className={inputCls} value={fTipo} onChange={(e) => { setPagina(0); setFTipo(e.target.value); }}>
+            <option value="">Todos</option>
+            <option value="unimed">Plano Unimed</option>
+            <option value="beehave">Outro</option>
+            <option value="sem">Sem tipo (corrigir)</option>
           </select>
         </div>
         <div>
@@ -2799,6 +2815,7 @@ function AbaAtendimentos({ leitura }: { leitura: boolean }) {
               {l.plano === 'unimed' ? 'Plano Unimed' : 'Outro'}
             </p>
           )}
+          {l.atividade && <p className="mt-1 text-xs text-gray-600">Atividade: <strong>{l.atividade}</strong></p>}
           {(l.checkout_no_local === false || l.checkout_endereco) && (
             <p className="mt-1 inline-block rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-200">
               Começou em {l.aplicador_locais?.descricao ?? 'um local'} e terminou em {l.checkout_endereco || 'outro local'}
