@@ -1629,13 +1629,15 @@ function CheckinPanel({ perfil }: { perfil: Perfil }) {
       {avisoFeriado && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="feriado-titulo">
           <div className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-xl sm:rounded-3xl">
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl text-2xl" style={{ backgroundColor: AMARELO_MARCA }} aria-hidden="true">📅</div>
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl text-2xl" style={{ backgroundColor: AMARELO_MARCA }} aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#111827" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="16" rx="3" /><path d="M8 3v4M16 3v4M3 10h18" /><path d="M12 14v3" /><circle cx="12" cy="18.6" r="0.4" fill="#111827" /></svg>
+            </div>
             <h2 id="feriado-titulo" className="text-lg font-bold text-gray-900">Hoje é feriado na sua localidade de atendimento.</h2>
             <p className="mt-2 text-sm text-gray-700">Entre em contato com o Administrativo para conferir se seu atendimento será pago!</p>
             <p className="mt-2 text-xs text-gray-500">Feriado: {avisoFeriado.nome}</p>
             <div className="mt-5 grid grid-cols-2 gap-2">
-              <button type="button" className={btnSecCls} onClick={() => setAvisoFeriado(null)}>Voltar</button>
-              <button type="button" className={btnCls} onClick={() => { const d = avisoFeriado.destino; setAvisoFeriado(null); setCamera(d); }}>Entendi, continuar</button>
+              <button type="button" className={`${btnSecCls} flex items-center justify-center text-center`} onClick={() => setAvisoFeriado(null)}>Voltar</button>
+              <button type="button" className={`${btnCls} flex items-center justify-center text-center`} onClick={() => { const d = avisoFeriado.destino; setAvisoFeriado(null); setCamera(d); }}>Entendi, continuar</button>
             </div>
           </div>
         </div>
